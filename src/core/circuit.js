@@ -1,7 +1,7 @@
 // The circuit sheet: parts, wires between pins, what is connected to what, and whether it matches the program.
-import { PARTS, boardPart, namedShape } from './parts.js';
+import { PARTS, boardPart, otherBoard, namedShape } from './parts.js';
 import { BOARDS, pinCan } from './boards.js';
-import { flatten, newId, createNode, capFor } from './graph.js';
+import { flatten, newId, createNode, capFor, refitPins } from './graph.js';
 
 export const emptyCircuit = () => ({ parts: [], wires: [] });
 export const circuitOf = (project) => (project.circuit ??= emptyCircuit());
@@ -19,14 +19,14 @@ const turn = (part, d) => { if (part.flip) d = FLIP[d]; for (let i = 0; i < (par
 export function describePart(project, part) {
   const base = Object.hasOwn(PARTS, part.type) && PARTS[part.type];
   if (!base) return null;
-  const def = base.board ? boardPart(project.board) : base.named ? { ...base, ...namedShape(base, part.props) } : base;
+  const def = base.board ? boardPart(project.board) : base.mcu ? otherBoard(part.props.model) : base.named ? { ...base, ...namedShape(base, part.props) } : base;
   const pins = def.pins.map((p) => { const [x, y] = place(part, p.x, p.y); return { ...p, x, y, d: turn(part, p.d) }; });
   const [a, b] = [place(part, def.bounds[0], def.bounds[1]), place(part, def.bounds[2], def.bounds[3])];
   return { ...def, type: part.type, props: def.props ?? [], pins, bounds: [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])] };
 }
 
 export function createPart(project, type, x, y, extra = {}) {
-  const def = type === 'board' ? boardPart(project.board) : PARTS[type];
+  const def = type === 'board' ? boardPart(project.board) : type === 'mcu' ? { ...PARTS.mcu, ref: 'U' } : PARTS[type];
   const props = Object.fromEntries((def.props ?? []).map((p) => [p.id, p.v]));
   const part = { id: newId('c'), type, x, y, rot: 0, flip: false, ...extra, props: { ...props, ...extra.props } };
   if (def.ref && !part.ref) {
@@ -36,6 +36,22 @@ export function createPart(project, type, x, y, extra = {}) {
   }
   return part;
 }
+
+// ------------------------------------------------------------------ which board runs the program
+function toOther(project, part) { part.type = 'mcu'; part.props = { model: project.board }; }
+export const programBoard = (project) => circuitOf(project).parts.find((p) => p.type === 'board');
+/** Runs the program on this board from now on. Wires stay where they are. Returns how many program pins had to move. */
+export function linkProgram(project, id) {
+  const part = circuitOf(project).parts.find((p) => p.id === id), old = programBoard(project);
+  if (part?.type !== 'mcu') return 0;
+  if (old) toOther(project, old);
+  const { model } = part.props;
+  part.type = 'board'; part.props = {};
+  if (model === project.board) return 0;
+  project.board = model;
+  return refitPins(project);
+}
+export function unlinkProgram(project) { const b = programBoard(project); if (b) toOther(project, b); }
 
 /** Drop wires whose pins are gone, and doubles. */
 export function tidyCircuit(project) {
@@ -102,6 +118,7 @@ export function parseCircuit(project) {
     for (const k of ['ref', 'label', 'node']) if (p[k] !== undefined) q[k] = String(p[k]);
     return q;
   });
+  for (const extra of parts.filter((p) => p.type === 'board').slice(1)) toOther(project, extra);
   const end = (e) => Array.isArray(e) && e.length === 2 && e.every((s) => typeof s === 'string');
   project.circuit = { parts, wires: c.wires.filter((w) => w && end(w.from) && end(w.to)).map((w) => ({ id: okId(w.id) ? w.id : newId('v'), from: w.from, to: w.to })) };
   tidyCircuit(project);
@@ -222,7 +239,9 @@ export function checkCircuit(project, flat = flatten(project)) {
       if (feeds(a) && feeds(k) && ![a, k].some((g) => !g.rails.length && g.pins.some((x) => x.part.type === 'resistor'))) say('error', p, 'This LED has no resistor. Put about 220 Ω in line with it.');
       if (a.rails.includes('GND') || k.rails.some((r) => SUPPLY.includes(r))) say('warn', p, 'This LED looks reversed: current flows from A to K.');
     }
-    if (d.box && p.type !== 'board' && wired.has(p.id)) {
+    if (p.type === 'mcu' && wired.has(p.id)) {
+      if (!d.pins.some((q) => q.k === 'gnd' && (all.netOf(p.id, q.id).pins.length > 1 || all.netOf(p.id, q.id).rails.length))) say('warn', p, 'Connect GND too. Boards that share signals need the same ground.');
+    } else if (d.box && p.type !== 'board' && wired.has(p.id)) {
       const bare = d.pins.filter((q) => (q.k === 'power' || q.k === 'gnd') && all.netOf(p.id, q.id).pins.length < 2 && !all.netOf(p.id, q.id).rails.length);
       if (bare.length) say('warn', p, `${[...new Set(bare.map((q) => q.name))].join(' and ')} ${bare.length > 1 ? 'aren’t' : 'isn’t'} connected yet.`);
     }
@@ -281,10 +300,14 @@ function recipe(n, board) {
 /** Put every program part that isn't on the sheet yet next to the board, wired to its pins. Returns the new part ids. */
 export function addFromProgram(project, only = null) {
   const c = circuitOf(project), flat = flatten(project), board = BOARDS[project.board];
-  let mcu = c.parts.find((p) => p.type === 'board');
+  let mcu = programBoard(project);
   const added = [], put = (part) => { c.parts.push(part); added.push(part.id); return part; };
   const todo = missing(project, flat).filter((n) => !only || n.key === only);
   if (!todo.length) return added;
+  if (!mcu) { // a board of the right kind that is already there will do
+    mcu = c.parts.find((p) => p.type === 'mcu' && p.props.model === project.board);
+    if (mcu) linkProgram(project, mcu.id);
+  }
   if (!mcu) {
     const right = Math.max(-300, ...c.parts.map((p) => describePart(project, p).bounds[2]));
     mcu = put(createPart(project, 'board', c.parts.length ? right + 700 : 0, 0));

@@ -279,7 +279,7 @@ test('toolbox: sweep the eraser over several things, in one undo step', async ()
   await page.keyboard.press('Control+z'); await page.waitForTimeout(60); c = await sheet(); assert.equal(c.parts.length, 3); assert.equal(c.wires.length, 1); assert.equal(await page.locator('.gone').count(), 0);
 });
 test('toolbox: ground, supply and name tags land beside the pin and are connected', async () => {
-  await fresh(); await openCircuit(); await libDrop('Microcontroller board', 640, 420);
+  await fresh(); await openCircuit(); await libDrop('ESP32-S3 DevKit', 640, 420);
   const net = (name) => page.evaluate((n) => { const s = wirebench.store, b = s.project.circuit.parts.find((p) => p.type === 'board'); return s.sheet.result.nets.netOf(b.id, n)?.name; }, name);
   await page.keyboard.press('g'); await press(await pin('board', '2')); assert.equal(await net('2'), 'GND');
   await page.keyboard.press('3'); await press(await pin('board', '8')); assert.equal(await net('8'), '3V3');
@@ -301,4 +301,24 @@ test('toolbox: can be moved, stays in sight, and keys in a field are just letter
   await page.setViewportSize({ width: 380, height: 780 }); await page.waitForTimeout(60);
   const t = await page.locator('#toolbox').boundingBox(), z = await page.locator('#sheet').boundingBox(); assert.ok(t.x >= z.x && t.y >= z.y && t.y + t.height <= z.y + z.height + 1, JSON.stringify([t, z]));
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT + '-phone.png' });
+});
+
+test('circuit: boards are modules, and the program is linked to the one you choose', async () => {
+  await example('Blink'); await openCircuit();
+  const groups = await page.$$eval('#lib-list section', (e) => e.map((x) => [x.querySelector('h3').textContent, [...x.querySelectorAll('li button:first-child')].map((b) => b.textContent)]));
+  assert.deepEqual(groups.find(([n]) => n === 'Modules')[1].slice(0, 7), ['ESP32-S3 DevKit', 'ESP32-C3', 'Arduino Uno', 'Arduino Nano', 'Arduino Mega 2560', 'ESP32 DevKit', 'Raspberry Pi Pico']);
+  const board = () => page.evaluate(() => wirebench.store.project.board), kinds = async () => (await sheet()).parts.map((p) => [p.type, p.props.model]);
+  await libDrop('ESP32-C3', 400, 400);
+  assert.deepEqual(await kinds(), [['board', undefined]]); assert.equal(await board(), 'esp32c3', 'the first board gets the program'); assert.match(await page.textContent('#sheet-svg'), /Runs the program/);
+  assert.match(await page.evaluate(() => wirebench.store.output.code), /for ESP32-C3/);
+  await libDrop('ESP32-S3 DevKit', 850, 420);
+  assert.deepEqual(await kinds(), [['board', undefined], ['mcu', 'esp32s3']]); assert.equal(await board(), 'esp32c3');
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+  await page.click('#link-program'); await page.waitForTimeout(60);
+  assert.deepEqual(await kinds(), [['mcu', 'esp32c3'], ['board', undefined]]); assert.equal(await board(), 'esp32s3'); assert.equal(await page.inputValue('#board-select'), 'esp32s3');
+  await page.selectOption('#board-select', { label: 'U1 ESP32-C3' }); await page.waitForTimeout(60); assert.equal(await board(), 'esp32c3'); assert.equal((await sheet()).parts[0].type, 'board');
+  await page.keyboard.press('Control+z'); await page.waitForTimeout(60); assert.equal(await board(), 'esp32s3'); assert.equal((await sheet()).parts[1].type, 'board');
+  await page.reload(); await page.waitForTimeout(100); assert.deepEqual(await kinds(), [['mcu', 'esp32c3'], ['board', undefined]]);
+  await page.locator('.part.mcu .grab').click({ force: true }); await page.click('#unlink-program'); await page.waitForTimeout(60); assert.deepEqual(await kinds(), [['mcu', 'esp32c3'], ['mcu', 'esp32s3']]);
+  await page.click('#bring'); await page.waitForTimeout(80); assert.equal((await kinds()).filter(([t]) => t === 'board').length, 1, 'uses the board that is there'); assert.deepEqual(await issues(), []);
 });

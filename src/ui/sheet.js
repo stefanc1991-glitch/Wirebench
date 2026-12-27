@@ -3,7 +3,8 @@ import { h, $, icon, fill } from './dom.js';
 import { store, sim, edit, changed, reveal, revealPart, setView } from './store.js';
 import { newId } from '../core/graph.js';
 import { PART_LIST, PARTS } from '../core/parts.js';
-import { circuitOf, createPart, describePart, addFromProgram, addToProgram, nodeTypesFor, linkedNode, hardware, setNodePin, partsList, LINKS, wireRun, eraseWires, eraseParts } from '../core/circuit.js';
+import { circuitOf, createPart, describePart, addFromProgram, addToProgram, nodeTypesFor, linkedNode, hardware, setNodePin, partsList, LINKS, wireRun, eraseWires, eraseParts, linkProgram, unlinkProgram } from '../core/circuit.js';
+import { BOARDS } from '../core/boards.js';
 import { NODES } from '../core/nodes.js';
 import { routeAll } from '../core/route.js';
 import { makeViewport, track } from './viewport.js';
@@ -108,7 +109,7 @@ function partEl(p, d, ends, all, problem) {
     el.append(h('path', { class: 'body', d: `M${p.x} ${p.y}l${10 * s}-11h${w * s}v22h${-w * s}z` }), label(p.x + 17 * s, p.y + 5, p.props.value, left ? 'start' : 'end'));
   }
   if (!d.plain) {
-    const value = PARTS[p.type].props?.find((q) => q.id === 'value') && p.type !== 'custom' && p.type !== 'sensor' ? p.props.value : '', head = [p.ref, nameOfShort(p, d)].filter(Boolean).join('  ');
+    const value = PARTS[p.type].props?.find((q) => q.id === 'value') && p.type !== 'custom' && p.type !== 'sensor' ? p.props.value : p.type === 'board' ? 'Runs the program' : '', head = [p.ref, nameOfShort(p, d)].filter(Boolean).join('  ');
     const upright = isUpright(d);
     if (upright) { const right = !d.pins.some((q) => q.d === 'r'), x = right ? x1 + 8 : x0 - 8, a = right ? 'start' : 'end'; el.append(label(x, (y0 + y1) / 2 - 2, head, a, 'head'), label(x, (y0 + y1) / 2 + 15, value, a)); }
     else if (!d.box && (has(d, 'u') || has(d, 'd'))) el.append(label((x0 + x1) / 2, has(d, 'u') ? y1 + 18 : y0 - 9, [p.ref, p.label, value].filter(Boolean).join('  '), 'middle', 'head')); // a potentiometer lying down
@@ -222,25 +223,40 @@ export function splitWire(id, at) {
 
 // ------------------------------------------------------------------ adding parts
 export const partItems = () => PART_LIST;
-export function addPart(type, x, y, from = null) {
-  if (type === 'board' && circuit().parts.some((p) => p.type === 'board')) { toast('Your board is already on the sheet.'); return revealPart(circuit().parts.find((p) => p.type === 'board').id); }
+export function addPart(kind, x, y, from = null) {
+  // Boards are listed one by one, as 'mcu:' and the board's id.
+  const [type, model] = kind.split(':'), extra = model ? { props: { model } } : {};
   if (x === undefined) {
     const r = surface.getBoundingClientRect();
     ({ x, y } = vp.toLocal(r.left + r.width / 2, r.top + r.height / 2));
-    const clash = () => { const b = info({ type, x, y, rot: 0, props: createPart(store.project, type, 0, 0).props }).bounds; return circuit().parts.some((p) => { const a = info(p).bounds; return a[0] < b[2] + 30 && a[2] > b[0] - 30 && a[1] < b[3] + 30 && a[3] > b[1] - 30; }); };
+    const clash = () => { const b = info({ type, x, y, rot: 0, props: createPart(store.project, type, 0, 0, extra).props }).bounds; return circuit().parts.some((p) => { const a = info(p).bounds; return a[0] < b[2] + 30 && a[2] > b[0] - 30 && a[1] < b[3] + 30 && a[3] > b[1] - 30; }); };
     for (let i = 1; clash() && i < 60; i++) { x += 60; if (i % 6 === 0) { x -= 360; y += 80; } }
   }
+  // The first board on the sheet gets the program by itself.
+  const first = type === 'mcu' && !circuit().parts.some((p) => p.type === 'board' || p.type === 'mcu');
+  let moved = 0;
   edit((project) => {
-    const p = createPart(project, type, snap(x), snap(y)), d = describePart(project, p);
+    const p = createPart(project, type, snap(x), snap(y), extra), d = describePart(project, p);
     if (from) { // land with a sensible pin on the end of the wire
       const start = info(partById(from[0])).pins.find((q) => q.id === from[1]), way = start.x <= x ? 'l' : 'r', free = d.pins.filter((q) => d.plain || !['gnd', 'power'].includes(q.k));
       const q = free.find((z) => z.d === way) ?? free[0] ?? d.pins[0];
       p.x += snap(x) - q.x; p.y += snap(y) - q.y;
       circuit().parts.push(p); addWire(from, [p.id, q.id]);
     } else circuit().parts.push(p);
+    if (first) moved = linkProgram(project, p.id);
     store.sheet.selected = new Set([p.id]); store.sheet.wire = null;
   });
+  if (first) toast(linkText(moved));
+  else if (type === 'mcu') toast(`${circuit().parts.some((p) => p.type === 'board') ? 'Your program runs on another board.' : 'No board runs your program yet.'} To run it on this one, press “Link the program”.`);
 }
+const linkText = (moved) => `Your program now runs on this ${BOARDS[store.project.board].name}.${moved ? ` ${moved} pin${moved > 1 ? 's' : ''} didn’t fit and moved.` : ''}`;
+export function linkBoard(id) {
+  let moved = 0;
+  edit((project) => { moved = linkProgram(project, id); });
+  toast(linkText(moved));
+}
+/** Boards on the sheet that the program could be linked to. */
+export const freeBoards = () => circuit().parts.filter((p) => p.type === 'mcu').map((p) => ({ id: p.id, title: [p.ref, p.label, info(p).title].filter(Boolean).join(' ') }));
 export function openParts(cx, cy, from = null) {
   openList(surface, { x: cx, y: cy, items: PART_LIST, prompt: from ? 'What should this wire go to?' : 'Search parts', none: 'No part matches. “Chip of your own” can be anything.', pick: (i, c) => { if (cx === undefined) return addPart(i.type); const at = vp.toLocal(c.x, c.y); addPart(i.type, at.x, at.y, from); } });
 }
@@ -330,8 +346,9 @@ export function renderSheetInspector() {
     h('header', {}, h('h2', {}, `${part.ref ? part.ref + '  ' : ''}${nameOf(part)}`), h('button', { type: 'button', class: 'bare', 'aria-label': 'Close', onclick: () => selectParts([]) }, icon('close'))),
     h('p', {}, d.desc),
     ...issues.map((x) => h('div', { class: 'issue ' + x.level }, x.msg, x.fix && btn(x.fix.label, () => edit((project) => setNodePin(project, x.fix.key, x.fix.prop, x.fix.pin)), 'fix'))),
+    part.type === 'mcu' && h('div', { class: 'acts' }, h('button', { type: 'button', class: 'main', id: 'link-program', onclick: () => linkBoard(id) }, 'Link the program to this board')),
     ...fields,
-    h('div', { class: 'acts' }, node && btn('Show in program', () => reveal(node.key), 'to-program'), part.type !== 'junction' && btn('Turn', sheetActions.rotate), !d.plain && part.type !== 'board' && btn('Mirror', sheetActions.mirror), part.type !== 'board' && btn('Duplicate', sheetActions.duplicate), btn('Delete', sheetActions.remove)),
+    h('div', { class: 'acts' }, node && btn('Show in program', () => reveal(node.key), 'to-program'), part.type === 'board' && btn('Unlink the program', () => edit(unlinkProgram), 'unlink-program'), part.type !== 'junction' && btn('Turn', sheetActions.rotate), !d.plain && part.type !== 'board' && btn('Mirror', sheetActions.mirror), part.type !== 'board' && btn('Duplicate', sheetActions.duplicate), btn('Delete', sheetActions.remove)),
     h('details', { open: pins.length < 9 }, h('summary', {}, 'Pins'), h('table', {}, h('tbody', {}, pins)), others.length > 0 && h('div', { class: 'join' }, mine, h('span', {}, 'to'), theirs, btn('Connect', () => joinPins([id, mine.value], (([a, ...b]) => [a, b.join('|')])(theirs.value.split('|'))), 'wire-add'))),
   );
   if (focus) box.querySelector(`[data-fid="${CSS.escape(focus)}"]`)?.focus();

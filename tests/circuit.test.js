@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PARTS, PART_CATEGORIES } from '../src/core/parts.js';
-import { circuitOf, createPart, describePart, nets, checkCircuit, addFromProgram, addToProgram, missing, followPins, setNodePin, partsList, tidyCircuit, LINKS } from '../src/core/circuit.js';
+import { circuitOf, createPart, describePart, nets, checkCircuit, addFromProgram, addToProgram, missing, followPins, setNodePin, partsList, tidyCircuit, linkProgram, LINKS } from '../src/core/circuit.js';
 import { emptyProject, flatten, parseProject, refitPins, groupNodes, check, createNode } from '../src/core/graph.js';
 import { BOARDS } from '../src/core/boards.js';
 import { NODES } from '../src/core/nodes.js';
@@ -130,4 +130,16 @@ test('wires are square, start and end on their pins, and go around parts', () =>
   for (const w of [a, b]) for (let i = 1; i < w.length; i++) assert.ok(w[i].x === w[i - 1].x || w[i].y === w[i - 1].y);
   assert.deepEqual([a[0], a.at(-1)], [{ x: 0, y: 0 }, { x: 200, y: 0 }]);
   assert.ok(a.some((p) => Math.abs(p.y) >= 30));
+});
+
+test('linking the program to another board keeps the wires and needs a shared ground', () => {
+  const p = sheet([['b', 'board'], ['m', 'mcu'], ['r', 'resistor']], [['r.A', 'b.4'], ['r.B', 'm.5']]);
+  p.circuit.parts[1].props.model = 'esp32c3'; p.patches.main.nodes.push(createNode(p, 'led', 0, 0)); p.patches.main.nodes[0].props.pin = '47';
+  const wires = structuredClone(p.circuit.wires);
+  assert.ok(says(p, /same ground/));
+  assert.equal(linkProgram(p, 'm'), 1);
+  assert.equal(p.board, 'esp32c3'); assert.deepEqual(p.circuit.parts.slice(0, 2).map((x) => [x.type, x.props.model]), [['mcu', 'esp32s3'], ['board', undefined]]);
+  tidyCircuit(p); assert.deepEqual(p.circuit.wires, wires);
+  assert.ok(checkCircuit(p).nets.netOf('m', '5').pins.some((x) => x.pin.gpio === '5')); assert.ok(!checkCircuit(p).nets.netOf('b', '4').pins.some((x) => x.pin.gpio));
+  p.circuit.parts[0].type = 'board'; const q = parseProject(JSON.stringify(p)); assert.deepEqual(q.circuit.parts.slice(0, 2).map((x) => x.type), ['board', 'mcu'], 'a file never has two boards with the program');
 });

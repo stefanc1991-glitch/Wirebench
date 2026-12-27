@@ -9,7 +9,7 @@ import { TYPES, whyNot } from '../core/types.js';
 import { EXAMPLES } from '../core/examples.js';
 import { libraryItems, addNode, valueInput, connect, actions, portShape, toBoard } from './canvas.js';
 import { search } from './palette.js';
-import { partItems, addPart, partAt, toCircuit, hasPlace, isDrawn } from './sheet.js';
+import { partItems, addPart, partAt, toCircuit, hasPlace, isDrawn, freeBoards, linkBoard } from './sheet.js';
 import { PART_CATEGORIES } from '../core/parts.js';
 import { followPins } from '../core/circuit.js';
 import { toast } from './toast.js';
@@ -56,7 +56,12 @@ function newOwn() {
 // ------------------------------------------------------------------ top bar
 export function renderTop() {
   const b = $('board-select');
-  if (!b.options.length) b.append(...Object.entries(BOARDS).map(([id, x]) => h('option', { value: id }, x.name)));
+  const free = freeBoards(), sig = JSON.stringify(free);
+  if (b.dataset.sig !== sig) {
+    b.dataset.sig = sig;
+    const all = Object.entries(BOARDS).map(([id, x]) => h('option', { value: id }, x.name));
+    fill(b, free.length ? [h('optgroup', { label: 'Kind of board' }, all), h('optgroup', { label: 'Link to a board in the circuit' }, free.map((f) => h('option', { value: 'part:' + f.id }, f.title)))] : all);
+  }
   b.value = store.project.board;
   if (document.activeElement !== $('project-name')) $('project-name').value = store.project.name;
   $('undo').disabled = !store.past.length; $('redo').disabled = !store.future.length;
@@ -243,6 +248,7 @@ async function openFolder() {
   if (!d.open) d.showModal();
 }
 export function changeBoard(id) {
+  if (id.startsWith('part:')) return linkBoard(id.slice(5));
   let moved = 0;
   const pins = (p) => flatten(p).nodes.flatMap((n) => (n.def.props ?? []).filter((q) => q.kind === 'pin').map((q) => n.props[q.id]));
   edit((p) => {

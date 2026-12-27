@@ -38,7 +38,7 @@ const rail = (title, name, desc, d, draw, bounds) => ({ title, cat: 'Power', rai
 
 const QUADS = { '74HC00': 'NAND', '74HC08': 'AND', '74HC32': 'OR', '74HC86': 'XOR' };
 const PER_BOARD = new Map();
-/** The microcontroller board follows the board chosen for the program. */
+/** The board the program runs on. It follows the board chosen for the program. */
 export function boardPart(board) {
   if (!PER_BOARD.has(board)) {
     const pins = [...BOARDS[board].pins], num = (p) => (p.id[0] === 'A' ? 1000 + Number(p.id.slice(1)) : Number(p.id));
@@ -46,13 +46,25 @@ export function boardPart(board) {
     const half = Math.ceil(pins.length / 2), sides = [pins.slice(0, half), pins.slice(half)];
     const shape = box([['3V3', 'rail'], ...sides[0].map((p) => [p.name]), ['GND', 'rail']], [['5V', 'rail'], ...sides[1].map((p) => [p.name]), ['GND', 'rail']]);
     for (const p of shape.pins) p.gpio = pins.find((q) => q.name === p.name)?.id;
-    PER_BOARD.set(board, { title: BOARDS[board].name, cat: 'Power', ref: 'U', desc: 'Your board, with the pins the program can use. They are in number order, not where they sit on the real board. It follows the board chosen at the top.', ...shape, props: [] });
+    PER_BOARD.set(board, { title: BOARDS[board].name, cat: 'Modules', ref: 'U', desc: 'Your program runs on this board. The pins it can use are in number order, not where they sit on the real board.', ...shape, props: [] });
   }
   return PER_BOARD.get(board);
 }
 
+const OTHERS = new Map();
+/** A board the program doesn't run on: its pins have the same names, but mean nothing to the program. */
+export function otherBoard(board) {
+  if (!OTHERS.has(board)) {
+    const b = boardPart(board);
+    OTHERS.set(board, { ...b, desc: 'A second board, or one you haven’t linked your program to yet.', pins: b.pins.map(({ gpio, k, ...p }) => ({ ...p, k: p.name === 'GND' ? 'gnd' : undefined })) });
+  }
+  return OTHERS.get(board);
+}
+
+/** One 'board' at most: the one that runs the program. Any other is an 'mcu'. linkProgram() in circuit.js swaps them. */
 export const PARTS = {
-  board: { title: 'Microcontroller board', cat: 'Power', keywords: 'esp32 arduino s3 c3 pico mcu', board: true, desc: 'The board your program runs on.' },
+  board: { title: 'Board with the program', cat: 'Modules', board: true, desc: 'The board your program runs on.' },
+  mcu: { title: 'Microcontroller board', cat: 'Modules', mcu: true, desc: 'A microcontroller board.', props: [{ id: 'model', label: 'Board', kind: 'choice', v: 'esp32s3', options: Object.entries(BOARDS).map(([id, b]) => [id, b.name]) }] },
   gnd: rail('Ground', 'GND', 'Ground, 0 V. All ground symbols are connected to each other and to the board’s GND, without drawing a wire.', 'u', [['path', 'M0 0V12M-13 12H13M-8 17H8M-3 22H3']], [-13, 0, 13, 22]),
   v33: rail('3.3 V', '3V3', 'The 3.3 V supply. All 3.3 V symbols are connected to each other and to the board’s 3V3 pin.', 'd', [['path', 'M0 0V-12M-11-12H11']], [-14, -30, 14, 0]),
   v5: rail('5 V', '5V', 'The 5 V supply. All 5 V symbols are connected to each other and to the board’s 5V pin.', 'd', [['path', 'M0 0V-12M-11-12H11']], [-14, -30, 14, 0]),
@@ -112,7 +124,9 @@ export const PARTS = {
   levelshift: module('Level shifter', 'Connects 5 V signals to a 3.3 V board. LV is the 3.3 V side, HV the 5 V side.', box([['LV', 'power'], 'LV1', 'LV2', 'LV3', 'LV4', 'GND'], [['HV', 'power'], 'HV1', 'HV2', 'HV3', 'HV4', 'GND']), { keywords: 'logic converter 5v 3.3v' }),
 };
 export const PART_CATEGORIES = ['Power', 'Basic parts', 'Semiconductors', 'Logic gates', 'Chips', 'Modules'];
-export const PART_LIST = PART_CATEGORIES.flatMap((cat) => Object.entries(PARTS).filter(([, d]) => d.cat === cat).map(([type, d]) => ({ type, title: d.title, desc: d.desc, cat, keywords: d.keywords })));
+const MCUS = ['esp32s3', 'esp32c3', ...Object.keys(BOARDS).filter((b) => !['esp32s3', 'esp32c3'].includes(b))].map((id) => ({ type: 'mcu:' + id, title: BOARDS[id].name, desc: 'A microcontroller board. Your program can be linked to it.', cat: 'Modules', keywords: 'mcu microcontroller board arduino esp32 ' + id }));
+/** What you can pick from. Each board has its own entry, 'mcu:' with the board's id. */
+export const PART_LIST = PART_CATEGORIES.flatMap((cat) => [...(cat === 'Modules' ? MCUS : []), ...Object.entries(PARTS).filter(([, d]) => d.cat === cat && !d.board && !d.mcu).map(([type, d]) => ({ type, title: d.title, desc: d.desc, cat, keywords: d.keywords }))]);
 
 const split = (s) => String(s ?? '').split(',').map((x) => x.trim().slice(0, 14)).filter(Boolean).slice(0, 40);
 /** Chips whose pins you type yourself. Pins are known by place, so renaming one keeps its wires. */

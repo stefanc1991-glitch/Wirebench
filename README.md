@@ -4,7 +4,7 @@ Visual programming for Arduino-style boards. Wire nodes together, try the progra
 
 There are two ways to use it:
 
-- **Windows app.** Download `Wirebench-windows.zip`, extract it and start `Wirebench.exe`. It needs no installation, and projects are saved in the same folder. `LEES MIJ.txt` in the zip has the details, in Dutch.
+- **Windows app.** Download [`Wirebench-windows.zip`](https://github.com/stefanc1991-glitch/Wirebench/releases/latest/download/Wirebench-windows.zip), extract it and start `Wirebench.exe`. It needs no installation, and projects are saved in the same folder. `LEES MIJ.txt` in the zip has the details, in Dutch.
 - **In a browser.** Open `dist/wirebench.html`. It needs no server or account, and works offline (without a connection it falls back to system fonts).
 
 ## How it works
@@ -20,6 +20,7 @@ There are two ways to use it:
 The **Circuit** view shows how the real parts are connected. `src/core/parts.js` holds the parts, `src/core/circuit.js` works out what is connected, checks it and links it to the program, and `src/core/route.js` draws the wires. It is stored in the same project file, under `circuit`.
 
 - Ground, 3.3 V and 5 V symbols are joined by name, and so are name tags.
+- Boards are modules like any other. One of them at most runs the program (type `board`); others are type `mcu`. `linkProgram()` swaps them, and the program's board setting goes along.
 - `LINKS` says which part stands for which program node. `recipe()` holds the standard wiring drawn for each.
 - `src/ui/tools.js` is the floating toolbox: select, wire, eraser, ground, supplies and names. A corner in a wire is a junction with two wires, drawn without a dot.
 - The checks look for well-known mistakes (shorts, 5 V on a 3.3 V pin, an LED without a resistor). They don't simulate voltages or currents.
