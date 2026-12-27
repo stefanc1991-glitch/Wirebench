@@ -1,0 +1,113 @@
+import { $, h, icon } from './dom.js';
+import { store, sim, boot, restart, edit, undo, redo, openProject, goTo, endMerge } from './store.js';
+import { initCanvas, renderCanvas, renderLive, fit, zoom, showNode, openPalette, closePalette, actions, select } from './canvas.js';
+import { renderLibrary, renderTop, renderInspector, renderCode, openUpload, openProjects, changeBoard, copyText, saveFile, sketchName } from './panels.js';
+import { renderBench, benchLive, clearConsole } from './bench.js';
+import { EXAMPLES } from '../core/examples.js';
+import { toast } from './toast.js';
+
+let tab = 'bench', queued = null;
+function showTab(name) {
+  tab = name;
+  for (const t of ['bench', 'code']) { $('tab-' + t).setAttribute('aria-selected', String(t === tab)); $('pane-' + t).hidden = t !== tab; }
+  if (tab === 'code') renderCode();
+}
+/** Drawing waits for the end of the event, so pressing Tab in a field still lands on the next one. */
+function refresh(what) {
+  queued = { ...queued, ...what };
+  setTimeout(() => {
+    if (!queued) return;
+    const w = queued; queued = null;
+    renderCanvas(); renderTop();
+    if (!w.merge || w.merge === 'nudge') renderInspector();
+    if (!w.selection) { renderLibrary(); renderBench(); }
+    if (tab === 'code') renderCode();
+    if (w.fit) fit();
+    if (w.reveal) showNode(w.reveal);
+    renderPlay();
+  });
+}
+function renderPlay() {
+  const b = $('play'), on = store.running;
+  b.replaceChildren(icon(on ? 'pause' : 'play'), h('span', {}, on ? 'Pause' : 'Run'));
+  b.setAttribute('aria-label', on ? 'Pause simulation' : 'Run simulation');
+}
+function togglePlay() { store.running = !store.running; renderPlay(); }
+
+let last = 0;
+function frame(t) {
+  const dt = Math.min(100, t - last) + frame.rest; last = t;
+  const steps = Math.floor(dt); frame.rest = dt - steps;
+  if (store.running && sim.it.ok) try { for (let i = 0; i < steps; i++) sim.it.step(1); } catch (e) { sim.it.ok = false; console.error(e); toast('The simulation stopped because of an error.'); }
+  renderLive(); benchLive();
+  const s = Math.floor(sim.it.now / 1000), c = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  if ($('clock').textContent !== c) $('clock').textContent = c;
+  requestAnimationFrame(frame);
+}
+frame.rest = 0;
+
+function keys(e) {
+  if (document.querySelector('dialog[open]')) return;
+  const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase(), typing = e.target.matches('input:not([type=checkbox]):not([type=range]), textarea, select');
+  if (mod && k === 's') { e.preventDefault(); return saveFile(`${sketchName()}.wirebench.json`, JSON.stringify(store.project, null, 2)); }
+  if (typing) { if (e.key === 'Enter' && e.target.matches('input')) e.target.blur(); if (e.key === 'Escape') e.target.blur(); return; }
+  if (e.target.closest('.push')) return;
+  const run = (f) => { e.preventDefault(); f(); };
+  if (mod && k === 'z') return run(e.shiftKey ? redo : undo);
+  if (mod && k === 'y') return run(redo);
+  if (mod && k === 'a') return run(actions.selectAll);
+  if (mod && k === 'd') return run(actions.duplicate);
+  if (mod && k === 'g') return run(actions.group);
+  if (getSelection()?.toString()) return;
+  if (mod && k === 'c') return void actions.copy();
+  if (mod && k === 'x') { if (actions.copy()) actions.remove(); return; }
+  if (mod && k === 'v') return actions.paste();
+  if (mod) return;
+  if (e.key === 'Delete' || e.key === 'Backspace') return run(actions.remove);
+  if (e.key === 'Escape') { closePalette(); if (store.selected.size || store.selectedWire) select([]); else if (store.trail.length > 1) goTo(store.trail.length - 2); return; }
+  if (k === 'n' || k === '/') return run(() => openPalette());
+  if (k === 'f') return run(fit);
+  const arrow = { ArrowLeft: [-10, 0], ArrowRight: [10, 0], ArrowUp: [0, -10], ArrowDown: [0, 10] }[e.key];
+  if (arrow && store.selected.size && $('board').contains(document.activeElement)) return run(() => actions.nudge(...arrow));
+  if (e.key === ' ' && !e.target.closest('button, input, summary')) run(togglePlay);
+}
+
+function start(saved) {
+  const first = structuredClone(EXAMPLES[0].project);
+  boot(saved?.project, first);
+  store.listeners.push(refresh);
+  initCanvas();
+  for (const [id, name] of [['undo', 'undo'], ['redo', 'redo'], ['restart', 'restart'], ['fit', 'fit'], ['zoom-in', 'plus'], ['add', 'plus'], ['upload-open', 'upload'], ['projects-open', 'menu']]) $(id).prepend(icon(name));
+  const on = (id, f, ev = 'click') => $(id).addEventListener(ev, f);
+  on('undo', undo); on('redo', redo); on('play', togglePlay);
+  on('restart', () => { restart(); store.running = true; renderPlay(); });
+  on('fit', fit); on('zoom-in', () => zoom(1.25)); on('zoom-out', () => zoom(0.8));
+  on('add', () => openPalette()); on('empty-add', () => openPalette()); on('empty-examples', openProjects);
+  on('upload-open', openUpload); on('projects-open', openProjects);
+  on('board-select', (e) => changeBoard(e.target.value), 'change');
+  on('project-name', (e) => edit((p) => { p.name = e.target.value.trim() || 'Untitled'; }), 'change');
+  on('lib-search', renderLibrary, 'input');
+  on('tab-bench', () => showTab('bench')); on('tab-code', () => showTab('code'));
+  for (const t of ['bench', 'code']) on('tab-' + t, (e) => { if (/Arrow(Left|Right)/.test(e.key)) { const o = t === 'bench' ? 'code' : 'bench'; showTab(o); $('tab-' + o).focus(); } }, 'keydown');
+  on('copy-code', () => (store.output.ok ? copyText(store.output.code, 'Code') : toast('Fix the marked nodes first.')));
+  on('code', (e) => { const key = e.target.closest('[data-key]')?.dataset.key, pre = store.trail.at(-1).key; if (!key || getSelection().toString()) return; if (key.startsWith(pre)) select([key.slice(pre.length).split('/')[0]]); });
+  on('console-clear', clearConsole);
+  on('file', async (e) => {
+    const f = e.target.files[0]; e.target.value = '';
+    if (!f) return;
+    try { openProject(await f.text()); toast(`Opened “${store.project.name}”.`); } catch (x) { toast(x.message); }
+  }, 'change');
+  for (const d of document.querySelectorAll('dialog')) { d.querySelector('.x').append(icon('close')); d.addEventListener('click', (e) => { if (e.target === d || e.target.closest('.x')) d.close(); }); }
+  addEventListener('keydown', keys);
+  addEventListener('focusout', endMerge);
+  addEventListener('beforeprint', closePalette);
+  renderCanvas(); renderTop(); renderInspector(); renderLibrary(); renderBench(); renderPlay(); showTab('bench');
+  fit();
+  document.fonts?.ready.then(renderCanvas);
+  requestAnimationFrame((t) => { last = t; frame(t); });
+}
+const hot = window.claude?.hot;
+hot?.snapshot?.(() => ({ project: store.project }));
+if (hot?.ready) hot.ready(start); else start(hot?.data ?? {});
+// For tests and curious people: open the browser console and look around.
+window.wirebench = { store, sim };

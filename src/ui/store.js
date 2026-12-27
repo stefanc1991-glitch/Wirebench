@@ -1,0 +1,109 @@
+// The project being edited, its history, and the running simulation.
+import { emptyProject, tidy, check, describe, parseProject, isCustom } from '../core/graph.js';
+import { generate } from '../core/codegen.js';
+import { Simulator } from '../core/sim.js';
+
+const KEY = 'wirebench.project.v1';
+const read = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+const write = (k, v) => { try { localStorage.setItem(k, v); } catch { /* private window: the file menu still works */ } };
+
+export const store = {
+  project: emptyProject(),
+  /** Which patch is on screen: [{ patch, key }], key being the prefix of its nodes in the simulation. */
+  trail: [{ patch: 'main', key: '' }],
+  selected: new Set(), selectedWire: null,
+  running: true,
+  controls: new Map(),
+  result: null, output: null,
+  past: [], future: [], lastMerge: null,
+  listeners: [],
+};
+export const sim = { it: new Simulator(store.controls) };
+
+export const patch = () => store.project.patches[here().patch];
+export const here = () => store.trail[store.trail.length - 1];
+export const nodeById = (id) => patch().nodes.find((n) => n.id === id);
+export const look = (node) => describe(store.project, node);
+export const changed = (what = {}) => store.listeners.forEach((f) => f(what));
+
+function settle() {
+  tidy(store.project);
+  while (store.trail.length > 1 && !trailValid()) store.trail.pop();
+  const ids = new Set(patch().nodes.map((n) => n.id));
+  for (const id of store.selected) if (!ids.has(id)) store.selected.delete(id);
+  if (!patch().wires.some((w) => w.id === store.selectedWire)) store.selectedWire = null;
+  store.result = check(store.project);
+  store.output = generate(store.project);
+  sim.it.load(store.project);
+  write(KEY, JSON.stringify(store.project));
+}
+function trailValid() {
+  const t = store.trail, last = t[t.length - 1], up = store.project.patches[t[t.length - 2].patch];
+  if (!store.project.patches[last.patch]) return false;
+  const inst = last.key.split('/').at(-2);
+  return last.key === '' || !!up?.nodes.some((n) => n.id === inst && n.type === 'patch:' + last.patch);
+}
+
+/** Change the project. Edits with the same merge key in a row become one undo step. */
+export function edit(fn, merge = null) {
+  const before = JSON.stringify(store.project);
+  const r = fn(store.project);
+  if (JSON.stringify(store.project) !== before) {
+    if (!merge || merge !== store.lastMerge) { store.past.push(before); if (store.past.length > 200) store.past.shift(); }
+    store.future = [];
+  }
+  store.lastMerge = merge;
+  settle();
+  changed({ merge });
+  return r;
+}
+export const endMerge = () => { store.lastMerge = null; };
+function travel(from, to) {
+  if (!from.length) return;
+  to.push(JSON.stringify(store.project));
+  store.project = JSON.parse(from.pop());
+  if (!store.project.patches[store.trail[0].patch]) store.trail = [{ patch: store.project.main, key: '' }];
+  store.lastMerge = null;
+  settle();
+  changed({ all: true });
+}
+export const undo = () => travel(store.past, store.future);
+export const redo = () => travel(store.future, store.past);
+
+export function openProject(json) {
+  const p = parseProject(json);
+  edit((_) => { store.project = p; });
+  store.trail = [{ patch: p.main, key: '' }];
+  store.selected.clear();
+  store.controls.clear();
+  restart();
+  changed({ all: true, fit: true });
+}
+export function boot(json, fallback) {
+  try { store.project = parseProject(json ?? read(KEY) ?? fallback); } catch { store.project = parseProject(fallback); }
+  store.trail = [{ patch: store.project.main, key: '' }];
+  settle();
+}
+export function restart() { sim.it = new Simulator(store.controls); sim.it.load(store.project); }
+
+export function goInto(node) {
+  if (!isCustom(node.type)) return;
+  const at = here();
+  store.trail.push({ patch: node.type.slice(6), key: `${at.key}${node.id}/` });
+  store.selected.clear(); store.selectedWire = null;
+  changed({ all: true, fit: true });
+}
+export function goTo(depth) { store.trail.length = depth + 1; store.selected.clear(); store.selectedWire = null; changed({ all: true, fit: true }); }
+
+/** Show the node behind a simulation key, opening custom nodes on the way. */
+export function reveal(key) {
+  const ids = key.split('/');
+  store.trail = [{ patch: store.project.main, key: '' }];
+  for (const id of ids.slice(0, -1)) {
+    const n = nodeById(id);
+    if (!n) return;
+    store.trail.push({ patch: n.type.slice(6), key: `${here().key}${id}/` });
+  }
+  store.selected = new Set([ids.at(-1)]); store.selectedWire = null;
+  changed({ all: true, reveal: ids.at(-1) });
+}
