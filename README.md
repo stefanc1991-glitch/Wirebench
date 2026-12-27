@@ -12,6 +12,14 @@ Open `dist/wirebench.html` in a browser. It needs no server or account, and work
 - **Custom nodes** are opened up before running or generating code. Pins used inside become settings on each copy.
 - Nothing in the generated sketch blocks, apart from sensor reads (an HC-SR04 with no echo takes up to 25 ms).
 
+## The circuit sheet
+
+The **Circuit** view shows how the real parts are connected. `src/core/parts.js` holds the parts, `src/core/circuit.js` works out what is connected, checks it and links it to the program, and `src/core/route.js` draws the wires. It is stored in the same project file, under `circuit`.
+
+- Ground, 3.3 V and 5 V symbols are joined by name, and so are name tags.
+- `LINKS` says which part stands for which program node. `recipe()` holds the standard wiring drawn for each.
+- The checks look for well-known mistakes (shorts, 5 V on a 3.3 V pin, an LED without a resistor). They don't simulate voltages or currents.
+
 | Path | What's there |
 |---|---|
 | `src/core/` | Node library, boards, type rules, formula parser, code generator, simulator. No browser code. |

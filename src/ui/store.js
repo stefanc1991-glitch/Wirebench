@@ -1,5 +1,6 @@
 // The project being edited, its history, and the running simulation.
 import { emptyProject, tidy, check, describe, parseProject, isCustom } from '../core/graph.js';
+import { checkCircuit, circuitOf, tidyCircuit, missing } from '../core/circuit.js';
 import { generate } from '../core/codegen.js';
 import { Simulator } from '../core/sim.js';
 
@@ -12,6 +13,9 @@ export const store = {
   /** Which patch is on screen: [{ patch, key }], key being the prefix of its nodes in the simulation. */
   trail: [{ patch: 'main', key: '' }],
   selected: new Set(), selectedWire: null,
+  /** 'program' or 'circuit'. The circuit sheet has its own selection. */
+  view: 'program',
+  sheet: { selected: new Set(), wire: null, result: null, missing: [] },
   running: true,
   controls: new Map(),
   result: null, output: null,
@@ -34,6 +38,12 @@ function settle() {
   if (!patch().wires.some((w) => w.id === store.selectedWire)) store.selectedWire = null;
   store.result = check(store.project);
   store.output = generate(store.project);
+  tidyCircuit(store.project);
+  const c = circuitOf(store.project), parts = new Set(c.parts.map((p) => p.id)), sheet = store.sheet;
+  for (const id of sheet.selected) if (!parts.has(id)) sheet.selected.delete(id);
+  if (!c.wires.some((w) => w.id === sheet.wire)) sheet.wire = null;
+  sheet.result = checkCircuit(store.project, store.result.flat);
+  sheet.missing = missing(store.project, store.result.flat);
   sim.it.load(store.project);
   write(KEY, JSON.stringify(store.project));
 }
@@ -60,8 +70,12 @@ export function edit(fn, merge = null) {
 export const endMerge = () => { store.lastMerge = null; };
 function travel(from, to) {
   if (!from.length) return;
-  to.push(JSON.stringify(store.project));
-  store.project = JSON.parse(from.pop());
+  const now = JSON.stringify(store.project), was = from.pop();
+  to.push(now);
+  const [a, b] = [JSON.parse(now), JSON.parse(was)], same = (k) => JSON.stringify(a[k]) === JSON.stringify(b[k]);
+  // Show the side where something changes, so an undo is never invisible.
+  if (same('patches') !== same('circuit')) setView(same('patches') ? 'circuit' : 'program');
+  store.project = b;
   if (!store.project.patches[store.trail[0].patch]) store.trail = [{ patch: store.project.main, key: '' }];
   store.lastMerge = null;
   settle();
@@ -74,7 +88,7 @@ export function openProject(json) {
   const p = parseProject(json);
   edit((_) => { store.project = p; });
   store.trail = [{ patch: p.main, key: '' }];
-  store.selected.clear();
+  store.selected.clear(); store.sheet.selected.clear(); store.sheet.wire = null;
   store.controls.clear();
   restart();
   changed({ all: true, fit: true });
@@ -95,9 +109,16 @@ export function goInto(node) {
 }
 export function goTo(depth) { store.trail.length = depth + 1; store.selected.clear(); store.selectedWire = null; changed({ all: true, fit: true }); }
 
+export function setView(view) {
+  if (store.view === view) return;
+  store.view = view;
+  changed({ all: true, view: true });
+}
+
 /** Show the node behind a simulation key, opening custom nodes on the way. */
 export function reveal(key) {
   const ids = key.split('/');
+  store.view = 'program';
   store.trail = [{ patch: store.project.main, key: '' }];
   for (const id of ids.slice(0, -1)) {
     const n = nodeById(id);
@@ -105,5 +126,10 @@ export function reveal(key) {
     store.trail.push({ patch: n.type.slice(6), key: `${here().key}${id}/` });
   }
   store.selected = new Set([ids.at(-1)]); store.selectedWire = null;
-  changed({ all: true, reveal: ids.at(-1) });
+  changed({ all: true, view: true, reveal: ids.at(-1) });
+}
+export function revealPart(id) {
+  store.view = 'circuit';
+  store.sheet.selected = new Set([id]); store.sheet.wire = null;
+  changed({ all: true, view: true, part: id });
 }

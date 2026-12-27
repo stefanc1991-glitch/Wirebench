@@ -1,6 +1,8 @@
 import { $, h, icon } from './dom.js';
-import { store, sim, boot, restart, edit, undo, redo, openProject, goTo, endMerge } from './store.js';
-import { initCanvas, renderCanvas, renderLive, fit, zoom, showNode, openPalette, closePalette, actions, select } from './canvas.js';
+import { store, sim, boot, restart, edit, undo, redo, openProject, goTo, endMerge, setView } from './store.js';
+import { initCanvas, renderCanvas, renderLive, fit, zoom, showNode, openPalette, actions, select } from './canvas.js';
+import { closePalette } from './palette.js';
+import { initSheet, renderSheet, renderSheetInspector, renderLists, showSheetTab, sheetLive, fitSheet, zoomSheet, showPart, openParts, bringParts, sheetActions, selectParts, partsText } from './sheet.js';
 import { renderLibrary, renderTop, renderInspector, renderCode, openUpload, openProjects, changeBoard, copyText, saveFile, sketchName } from './panels.js';
 import { renderBench, benchLive, clearConsole } from './bench.js';
 import { EXAMPLES } from '../core/examples.js';
@@ -18,14 +20,34 @@ function refresh(what) {
   setTimeout(() => {
     if (!queued) return;
     const w = queued; queued = null;
+    if (w.view) showView();
+    if (store.view === 'circuit') {
+      renderSheet(); renderTop(); renderLists();
+      if (!w.merge) renderSheetInspector();
+      if (w.all || w.view) renderLibrary();
+      if (w.fit || w.fitSheet || (w.view && !w.part)) fitSheet();
+      if (w.part) showPart(w.part);
+      if (w.fit) fitLater = true;
+      return renderPlay();
+    }
     renderCanvas(); renderTop();
     if (!w.merge || w.merge === 'nudge') renderInspector();
     if (!w.selection) { renderLibrary(); renderBench(); }
     if (tab === 'code') renderCode();
-    if (w.fit) fit();
+    if (w.fit || (w.view && fitLater)) { fit(); fitLater = false; }
     if (w.reveal) showNode(w.reveal);
     renderPlay();
   });
+}
+let fitLater = false;
+function showView() {
+  closePalette();
+  const c = store.view === 'circuit';
+  for (const [id, on] of [['board', !c], ['side', !c], ['sheet', c], ['sheet-side', c]]) $(id).hidden = !on;
+  $('view-program').setAttribute('aria-pressed', String(!c)); $('view-circuit').setAttribute('aria-pressed', String(c));
+  $('lib-search').value = '';
+  const hash = c ? '#circuit' : '#program';
+  if (location.hash !== hash && (c || location.hash)) location.hash = hash;
 }
 function renderPlay() {
   const b = $('play'), on = store.running;
@@ -39,7 +61,8 @@ function frame(t) {
   const dt = Math.min(100, t - last) + frame.rest; last = t;
   const steps = Math.floor(dt); frame.rest = dt - steps;
   if (store.running && sim.it.ok) try { for (let i = 0; i < steps; i++) sim.it.step(1); } catch (e) { sim.it.ok = false; console.error(e); toast('The simulation stopped because of an error.'); }
-  renderLive(); benchLive();
+  if (store.view === 'circuit') sheetLive(); else renderLive();
+  benchLive();
   const s = Math.floor(sim.it.now / 1000), c = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   if ($('clock').textContent !== c) $('clock').textContent = c;
   requestAnimationFrame(frame);
@@ -52,23 +75,25 @@ function keys(e) {
   if (mod && k === 's') { e.preventDefault(); return saveFile(`${sketchName()}.wirebench.json`, JSON.stringify(store.project, null, 2)); }
   if (typing) { if (e.key === 'Enter' && e.target.matches('input')) e.target.blur(); if (e.key === 'Escape') e.target.blur(); return; }
   if (e.target.closest('.push')) return;
-  const run = (f) => { e.preventDefault(); f(); };
+  const run = (f) => { e.preventDefault(); f(); }, sheet = store.view === 'circuit', act = sheet ? sheetActions : actions;
   if (mod && k === 'z') return run(e.shiftKey ? redo : undo);
   if (mod && k === 'y') return run(redo);
-  if (mod && k === 'a') return run(actions.selectAll);
-  if (mod && k === 'd') return run(actions.duplicate);
-  if (mod && k === 'g') return run(actions.group);
+  if (mod && k === 'a') return run(act.selectAll);
+  if (mod && k === 'd') return run(act.duplicate);
+  if (mod && k === 'g') return run(sheet ? () => {} : actions.group);
   if (getSelection()?.toString()) return;
-  if (mod && k === 'c') return void actions.copy();
-  if (mod && k === 'x') { if (actions.copy()) actions.remove(); return; }
-  if (mod && k === 'v') return actions.paste();
+  if (mod && k === 'c') return void act.copy();
+  if (mod && k === 'x') { if (act.copy()) act.remove(); return; }
+  if (mod && k === 'v') return act.paste();
   if (mod) return;
-  if (e.key === 'Delete' || e.key === 'Backspace') return run(actions.remove);
-  if (e.key === 'Escape') { closePalette(); if (store.selected.size || store.selectedWire) select([]); else if (store.trail.length > 1) goTo(store.trail.length - 2); return; }
-  if (k === 'n' || k === '/') return run(() => openPalette());
-  if (k === 'f') return run(fit);
+  if (e.key === 'Delete' || e.key === 'Backspace') return run(act.remove);
+  if (e.key === 'Escape') { closePalette(); if (sheet) return selectParts([]); if (store.selected.size || store.selectedWire) select([]); else if (store.trail.length > 1) goTo(store.trail.length - 2); return; }
+  if (k === 'n' || k === '/') return run(() => (sheet ? openParts() : openPalette()));
+  if (k === 'f') return run(sheet ? fitSheet : fit);
+  if (sheet && k === 'r') return run(act.rotate);
+  if (sheet && k === 'm') return run(act.mirror);
   const arrow = { ArrowLeft: [-10, 0], ArrowRight: [10, 0], ArrowUp: [0, -10], ArrowDown: [0, 10] }[e.key];
-  if (arrow && store.selected.size && $('board').contains(document.activeElement)) return run(() => actions.nudge(...arrow));
+  if (arrow && (sheet ? store.sheet.selected.size : store.selected.size) && (e.target === document.body || $(sheet ? 'sheet' : 'board').contains(e.target))) return run(() => act.nudge(...arrow));
   if (e.key === ' ' && !e.target.closest('button, input, summary')) run(togglePlay);
 }
 
@@ -76,8 +101,8 @@ function start(saved) {
   const first = structuredClone(EXAMPLES[0].project);
   boot(saved?.project, first);
   store.listeners.push(refresh);
-  initCanvas();
-  for (const [id, name] of [['undo', 'undo'], ['redo', 'redo'], ['restart', 'restart'], ['fit', 'fit'], ['zoom-in', 'plus'], ['add', 'plus'], ['upload-open', 'upload'], ['projects-open', 'menu']]) $(id).prepend(icon(name));
+  initCanvas(); initSheet();
+  for (const [id, name] of [['undo', 'undo'], ['redo', 'redo'], ['restart', 'restart'], ['fit', 'fit'], ['zoom-in', 'plus'], ['add', 'plus'], ['upload-open', 'upload'], ['projects-open', 'menu'], ['view-program', 'nodes'], ['view-circuit', 'circuit'], ['sheet-add', 'plus'], ['sheet-in', 'plus'], ['sheet-fit', 'fit'], ['bring', 'plus']]) $(id).prepend(icon(name));
   const on = (id, f, ev = 'click') => $(id).addEventListener(ev, f);
   on('undo', undo); on('redo', redo); on('play', togglePlay);
   on('restart', () => { restart(); store.running = true; renderPlay(); });
@@ -87,6 +112,13 @@ function start(saved) {
   on('board-select', (e) => changeBoard(e.target.value), 'change');
   on('project-name', (e) => edit((p) => { p.name = e.target.value.trim() || 'Untitled'; }), 'change');
   on('lib-search', renderLibrary, 'input');
+  on('view-program', () => setView('program')); on('view-circuit', () => setView('circuit'));
+  addEventListener('hashchange', () => setView(location.hash === '#circuit' ? 'circuit' : 'program'));
+  on('sheet-add', () => openParts()); on('sheet-in', () => zoomSheet(1.25)); on('sheet-out', () => zoomSheet(0.8)); on('sheet-fit', fitSheet);
+  on('bring', () => bringParts()); on('sheet-empty-bring', () => bringParts()); on('sheet-empty-add', () => openParts());
+  on('tab-parts', () => showSheetTab('parts')); on('tab-nets', () => showSheetTab('nets'));
+  for (const [t, o] of [['parts', 'nets'], ['nets', 'parts']]) on('tab-' + t, (e) => { if (/Arrow(Left|Right)/.test(e.key)) { showSheetTab(o); $('tab-' + o).focus(); } }, 'keydown');
+  on('copy-parts', () => { const t = partsText(); if (t) copyText(t, 'Parts list'); else toast('There are no parts yet.'); });
   on('tab-bench', () => showTab('bench')); on('tab-code', () => showTab('code'));
   for (const t of ['bench', 'code']) on('tab-' + t, (e) => { if (/Arrow(Left|Right)/.test(e.key)) { const o = t === 'bench' ? 'code' : 'bench'; showTab(o); $('tab-' + o).focus(); } }, 'keydown');
   on('copy-code', () => (store.output.ok ? copyText(store.output.code, 'Code') : toast('Fix the marked nodes first.')));
@@ -103,11 +135,12 @@ function start(saved) {
   addEventListener('beforeprint', closePalette);
   renderCanvas(); renderTop(); renderInspector(); renderLibrary(); renderBench(); renderPlay(); showTab('bench');
   fit();
+  if (location.hash === '#circuit' || saved?.view === 'circuit') setView('circuit');
   document.fonts?.ready.then(renderCanvas);
   requestAnimationFrame((t) => { last = t; frame(t); });
 }
 const hot = window.claude?.hot;
-hot?.snapshot?.(() => ({ project: store.project }));
+hot?.snapshot?.(() => ({ project: store.project, view: store.view }));
 if (hot?.ready) hot.ready(start); else start(hot?.data ?? {});
 // For tests and curious people: open the browser console and look around.
 window.wirebench = { store, sim };

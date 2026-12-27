@@ -1,23 +1,29 @@
 // Everything around the board: node library, inspector, code, problems and dialogs.
 import { h, $, icon } from './dom.js';
 import { store, patch, here, nodeById, look, edit, changed, goInto, goTo, openProject, reveal } from './store.js';
-import { isCustom, capFor, refitPins, emptyProject, newId, createNode, uses, CATEGORIES } from '../core/library.js';
+import { isCustom, flatten, capFor, refitPins, emptyProject, newId, createNode, uses, CATEGORIES } from '../core/library.js';
 import { BOARDS, pinCan } from '../core/boards.js';
 import { parseFormula } from '../core/expr.js';
 import { TYPES, whyNot } from '../core/types.js';
 import { EXAMPLES } from '../core/examples.js';
-import { libraryItems, search, addNode, valueInput, connect, actions, portShape, toBoard } from './canvas.js';
+import { libraryItems, addNode, valueInput, connect, actions, portShape, toBoard } from './canvas.js';
+import { search } from './palette.js';
+import { partItems, addPart, partAt, toCircuit, hasPlace, isDrawn } from './sheet.js';
+import { PART_CATEGORIES } from '../core/parts.js';
+import { followPins } from '../core/circuit.js';
 import { toast } from './toast.js';
 
 // ------------------------------------------------------------------ library
 export function renderLibrary() {
-  const q = $('lib-search').value, items = search(libraryItems(), q);
+  const inSheet = store.view === 'circuit', q = $('lib-search').value, items = search(inSheet ? partItems() : libraryItems(), q);
+  const what = inSheet ? 'Search parts' : 'Search nodes';
+  $('lib-search').placeholder = what; $('lib-search').setAttribute('aria-label', what); $('library').setAttribute('aria-label', inSheet ? 'Parts' : 'Nodes');
   const item = (i) => h('li', { class: i.blocked ? 'off' : '' },
-    h('button', { type: 'button', title: i.desc, disabled: !!i.blocked, onpointerdown: (e) => dragIn(e, i), onclick: (e) => { if (!e.currentTarget.dragged) addNode(i.type); } }, i.title),
+    h('button', { type: 'button', title: i.desc, disabled: !!i.blocked, onpointerdown: (e) => dragIn(e, i), onclick: (e) => { if (!e.currentTarget.dragged) (inSheet ? addPart : addNode)(i.type); } }, i.title),
     i.own && !Object.values(store.project.patches).some((p) => p.nodes.some((n) => n.type === i.type)) && here().patch !== i.own.id && h('button', { type: 'button', class: 'bare', 'aria-label': `Delete ${i.title}`, onclick: () => { edit((p) => { delete p.patches[i.own.id]; }); toast(`Deleted “${i.title}”. Undo brings it back.`); } }, icon('trash')));
-  const groups = q ? [['Results', items]] : [...CATEGORIES, 'Your nodes'].map((c) => [c === 'Custom node' ? 'Inputs and outputs of this node' : c, items.filter((i) => i.cat === c)]);
+  const groups = q ? [['Results', items]] : (inSheet ? PART_CATEGORIES : [...CATEGORIES, 'Your nodes']).map((c) => [c === 'Custom node' ? 'Inputs and outputs of this node' : c, items.filter((i) => i.cat === c)]);
   $('lib-list').replaceChildren(...groups.filter(([c, l]) => l.length || c === 'Your nodes').map(([c, l]) => h('section', {}, h('h3', {}, c), h('ul', {}, l.map(item)), c === 'Your nodes' && h('button', { type: 'button', class: 'plain', id: 'new-own', onclick: newOwn }, icon('plus'), 'New node of your own'))));
-  if (q && !items.length) $('lib-list').replaceChildren(h('p', { class: 'hint' }, 'No node matches. Try another word, or use a Formula.'));
+  if (q && !items.length) $('lib-list').replaceChildren(h('p', { class: 'hint' }, inSheet ? 'No part matches. “Chip of your own” can be anything.' : 'No node matches. Try another word, or use a Formula.'));
 }
 function dragIn(e, item) {
   if (e.button !== 0 || e.pointerType === 'touch') return;
@@ -26,7 +32,10 @@ function dragIn(e, item) {
   const mv = (m) => { if (!btn.dragged && Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) < 6) return; if (!btn.dragged) document.body.append(ghost); btn.dragged = true; ghost.style.translate = `${m.clientX - 40}px ${m.clientY - 16}px`; };
   const up = (m) => {
     removeEventListener('pointermove', mv); removeEventListener('pointerup', up); ghost.remove();
-    if (btn.dragged) { if ($('board').contains(document.elementFromPoint(m.clientX, m.clientY))) { const p = toBoard(m.clientX - 40, m.clientY - 16); addNode(item.type, p.x, p.y); } setTimeout(() => { btn.dragged = false; }); }
+    if (btn.dragged) { const over = document.elementFromPoint(m.clientX, m.clientY);
+      if ($('board').contains(over)) { const p = toBoard(m.clientX - 40, m.clientY - 16); addNode(item.type, p.x, p.y); }
+      if ($('sheet').contains(over)) { const p = partAt(m.clientX, m.clientY); addPart(item.type, p.x, p.y); }
+      setTimeout(() => { btn.dragged = false; }); }
   };
   addEventListener('pointermove', mv); addEventListener('pointerup', up);
 }
@@ -56,7 +65,7 @@ export function renderTop() {
   const errors = store.result.problems.filter((p) => p.level === 'error'), warns = store.result.problems.filter((p) => p.level === 'warn');
   const box = $('problems'), list = [...errors, ...warns];
   box.hidden = !list.length;
-  box.className = 'hud ' + (errors.length ? 'error' : 'warn');
+  box.className = 'hud problems ' + (errors.length ? 'error' : 'warn');
   const open = box.querySelector('details')?.open ?? false;
   box.replaceChildren(h('details', { open }, h('summary', {}, errors.length ? `${errors.length} thing${errors.length > 1 ? 's' : ''} to fix before it can run` : `${warns.length} tip${warns.length > 1 ? 's' : ''}`),
     h('ul', {}, list.map((p) => h('li', {}, h('button', { type: 'button', onclick: () => reveal(p.key) }, h('b', {}, nameOf(p.key)), ' ', p.msg))))));
@@ -121,7 +130,7 @@ export function renderInspector() {
     h('p', {}, info.desc),
     ...issues.map((p) => h('p', { class: p.level }, p.msg)),
     ...fields, inputs.length > 0 && h('h3', {}, 'Inputs'), ...inputs,
-    h('div', { class: 'acts' }, own && h('button', { type: 'button', onclick: () => goInto(node) }, 'Look inside'), h('button', { type: 'button', onclick: actions.duplicate }, 'Duplicate'), !own && !info.def?.note && !info.def?.terminal && h('button', { type: 'button', onclick: actions.group }, 'Make into my own node'), h('button', { type: 'button', onclick: actions.remove }, 'Delete')),
+    h('div', { class: 'acts' }, own && h('button', { type: 'button', onclick: () => goInto(node) }, 'Look inside'), hasPlace(node.type) && store.result.flat.byKey.has(here().key + id) && h('button', { type: 'button', id: 'to-circuit', onclick: () => toCircuit(here().key + id) }, isDrawn(here().key + id) ? 'Show in circuit' : 'Add to circuit'), h('button', { type: 'button', onclick: actions.duplicate }, 'Duplicate'), !own && !info.def?.note && !info.def?.terminal && h('button', { type: 'button', onclick: actions.group }, 'Make into my own node'), h('button', { type: 'button', onclick: actions.remove }, 'Delete')),
   );
   if (focus) box.querySelector(`[data-fid="${CSS.escape(focus)}"]`)?.focus();
 }
@@ -209,6 +218,13 @@ export function openProjects() {
 }
 export function changeBoard(id) {
   let moved = 0;
-  edit((p) => { p.board = id; moved = refitPins(p); });
+  const pins = (p) => flatten(p).nodes.flatMap((n) => (n.def.props ?? []).filter((q) => q.kind === 'pin').map((q) => n.props[q.id]));
+  edit((p) => {
+    const before = p.board, old = pins(p);
+    p.board = id; moved = refitPins(p);
+    const now = pins(p), moves = new Map(old.map((x, i) => [x, now[i]]));
+    BOARDS[before].i2c.forEach((x, i) => { if (!moves.has(x)) moves.set(x, BOARDS[id].i2c[i]); });
+    followPins(p, moves, before);
+  });
   toast(moved ? `Switched to ${BOARDS[id].name} and moved ${moved} pin${moved > 1 ? 's' : ''} that didn’t fit. Check your wiring.` : `Switched to ${BOARDS[id].name}.`);
 }

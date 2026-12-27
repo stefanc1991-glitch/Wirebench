@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Wirebench</title>
-<meta name="claude:search" content="Wirebench is a visual programming editor for Arduino-style boards such as the ESP32-S3 and ESP32-C3. You wire nodes together on a breadboard-like canvas, try the program at once with simulated buttons, sensors, LEDs and servos, and get readable Arduino code to upload with Arduino IDE. A node-based, flow-based alternative to XOD.">
+<meta name="claude:search" content="Wirebench is a visual programming editor for Arduino-style boards such as the ESP32-S3 and ESP32-C3. You wire nodes together on a breadboard-like canvas, try the program at once with simulated buttons, sensors, LEDs and servos, and get readable Arduino code to upload with Arduino IDE. A second view is a circuit sheet for placing chips, resistors, logic gates and modules and wiring them to the board. A node-based, flow-based alternative to XOD.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
 <style>/*STYLE*/</style>
@@ -12,6 +12,10 @@
 <div id="app">
   <div id="top">
     <h1>Wirebench</h1>
+    <div id="views" role="group" aria-label="What to work on">
+      <button id="view-program" type="button" aria-pressed="true">Program</button>
+      <button id="view-circuit" type="button" aria-pressed="false">Circuit</button>
+    </div>
     <button id="projects-open" type="button">Projects</button>
     <input id="project-name" type="text" aria-label="Project name" spellcheck="false">
     <label id="board-pick"><span>Board</span> <select id="board-select"></select></label>
@@ -27,30 +31,30 @@
     <div id="lib-list"></div>
   </aside>
 
-  <main id="board" aria-label="Board">
+  <main id="board" class="surface" aria-label="Program">
     <div id="layer"><svg id="wires" aria-hidden="true"></svg><div id="nodes"></div></div>
     <nav id="crumbs" class="hud" aria-label="Where you are" hidden></nav>
-    <div id="empty" class="hud" hidden>
+    <div id="empty" class="hud empty" hidden>
       <p>Nothing here yet. Add your first node, or start from an example.</p>
       <div class="acts"><button id="empty-add" type="button" class="main">Add a node</button><button id="empty-examples" type="button">See examples</button></div>
     </div>
-    <div id="run" class="hud">
+    <div id="run" class="hud bar">
       <button id="play" type="button"></button>
       <button id="restart" type="button" class="bare" aria-label="Restart simulation" title="Start over from zero"></button>
       <span id="clock" title="Time in the simulation">0:00</span>
     </div>
-    <div id="tools" class="hud">
+    <div id="tools" class="hud bar">
       <button id="add" type="button" title="Add a node (N)">Add node</button>
       <button id="zoom-out" type="button" class="bare" aria-label="Zoom out"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
       <button id="zoom-in" type="button" class="bare" aria-label="Zoom in"></button>
       <button id="fit" type="button" class="bare" aria-label="Show everything" title="Show everything (F)"></button>
     </div>
-    <div id="problems" class="hud" hidden></div>
+    <div id="problems" class="hud problems" hidden></div>
   </main>
 
-  <aside id="side" aria-label="Bench, code and settings">
-    <div id="inspector" hidden></div>
-    <div id="tabs" role="tablist" aria-label="Views">
+  <aside id="side" class="side" aria-label="Bench, code and settings">
+    <div id="inspector" class="inspector" hidden></div>
+    <div id="tabs" class="tabs" role="tablist" aria-label="Views">
       <button id="tab-bench" role="tab" type="button" aria-controls="pane-bench">Bench</button>
       <button id="tab-code" role="tab" type="button" aria-controls="pane-code">Arduino code</button>
     </div>
@@ -62,6 +66,31 @@
       <button id="copy-code" type="button">Copy</button>
       <pre id="code" tabindex="0" aria-label="Arduino code"></pre>
     </div>
+  </aside>
+
+  <main id="sheet" class="surface" aria-label="Circuit" hidden>
+    <svg id="sheet-svg"></svg>
+    <button id="bring" class="hud" type="button" hidden><span></span></button>
+    <div id="sheet-empty" class="hud empty" hidden>
+      <p>Draw how your parts are connected: chips, resistors, sensors and your board.</p>
+      <div class="acts"><button id="sheet-empty-bring" type="button" class="main">Draw the program’s parts for me</button><button id="sheet-empty-add" type="button">Add a part</button></div>
+    </div>
+    <div id="sheet-tools" class="hud bar">
+      <button id="sheet-add" type="button" title="Add a part (N)">Add part</button>
+      <button id="sheet-out" type="button" class="bare" aria-label="Zoom out"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+      <button id="sheet-in" type="button" class="bare" aria-label="Zoom in"></button>
+      <button id="sheet-fit" type="button" class="bare" aria-label="Show everything" title="Show everything (F)"></button>
+    </div>
+    <div id="sheet-problems" class="hud problems" hidden></div>
+  </main>
+  <aside id="sheet-side" class="side" aria-label="Parts and connections" hidden>
+    <div id="sheet-inspector" class="inspector" hidden></div>
+    <div class="tabs" role="tablist" aria-label="Lists">
+      <button id="tab-parts" role="tab" type="button" aria-controls="pane-list">Parts list</button>
+      <button id="tab-nets" role="tab" type="button" aria-controls="pane-list">Connections</button>
+      <button id="copy-parts" type="button" class="plain">Copy list</button>
+    </div>
+    <div id="pane-list" role="tabpanel"></div>
   </aside>
 </div>
 <dialog id="upload" aria-labelledby="upload-h"><header><h2 id="upload-h">Put it on your board</h2><button type="button" class="bare x" aria-label="Close"></button></header><div class="body"></div></dialog>

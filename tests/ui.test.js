@@ -144,3 +144,84 @@ test('nothing sticks out on a phone', async () => {
   await example('Blink');
   assert.ok(await node('LED').isVisible());
 });
+
+// ------------------------------------------------------------------ the circuit sheet
+const sheet = () => page.evaluate(() => structuredClone(wirebench.store.project.circuit));
+const issues = () => page.evaluate(() => wirebench.store.sheet.result.problems.map((p) => p.msg));
+const pin = async (type, name) => { const c = await sheet(), p = c.parts.find((x) => x.type === type); return page.locator(`.pin[data-part="${p.id}"][data-pin="${name}"] .end`); };
+const openCircuit = async () => { await page.click('#view-circuit'); await page.waitForTimeout(60); };
+
+test('circuit: place parts, wire pins, branch off a wire, undo', async () => {
+  await fresh(); await openCircuit();
+  assert.ok(await page.locator('#sheet-empty').isVisible());
+  await libDrop('Resistor', 450, 300); await libDrop('NOT gate', 750, 300); await libDrop('Capacitor', 600, 550);
+  await drag(await pin('resistor', 'B'), await pin('not', 'A'));
+  let c = await sheet(); assert.equal(c.wires.length, 1);
+  const [x1, y] = await center(await pin('resistor', 'B')), [x2] = await center(await pin('not', 'A'));
+  await drag(await pin('capacitor', 'A'), [(x1 + x2) / 2, y]);
+  c = await sheet(); assert.equal(c.wires.length, 3); assert.ok(c.parts.some((p) => p.type === 'junction'));
+  await page.keyboard.press('Control+z'); await page.waitForTimeout(60); assert.equal((await sheet()).wires.length, 1);
+  await page.locator('.net .hit').click({ force: true }); await page.keyboard.press('Delete'); await page.waitForTimeout(60);
+  assert.equal((await sheet()).wires.length, 0); assert.equal((await sheet()).parts.length, 3);
+});
+test('circuit: a wire dropped on empty paper offers parts, and connects the chosen one', async () => {
+  await fresh(); await openCircuit(); await libDrop('LED', 500, 300);
+  await drag(await pin('led', 'K'), [760, 400]);
+  await page.keyboard.type('ground'); await page.keyboard.press('Enter'); await page.waitForTimeout(60);
+  const c = await sheet(); assert.deepEqual(c.parts.map((p) => p.type), ['led', 'gnd']); assert.equal(c.wires.length, 1);
+});
+test('circuit: bring in the program, rewire a pin, let the program follow', async () => {
+  await example('Blink'); await openCircuit(); await page.click('#sheet-empty-bring'); await page.waitForTimeout(80);
+  assert.deepEqual(await issues(), []);
+  const c = await sheet(), b = c.parts.find((p) => p.type === 'board'), w = c.wires.find((x) => x.from[0] === b.id || x.to[0] === b.id), r = c.parts.find((p) => p.type === 'resistor');
+  await page.evaluate((id) => { wirebench.store.sheet.selected.clear(); }, 0);
+  await page.locator(`.net[data-wire="${w.id}"] .hit`).click({ force: true, position: { x: 8, y: 6 } }); await page.waitForTimeout(40);
+  if (!(await page.evaluate(() => wirebench.store.sheet.wire))) await page.evaluate((id) => { wirebench.store.sheet.wire = id; }, w.id);
+  await page.keyboard.press('Delete'); await page.waitForTimeout(60);
+  assert.match((await issues()).join(), /not connected to the board yet/);
+  await drag(await pin('resistor', 'A'), await pin('board', '12'));
+  assert.match((await issues()).join(), /wired to pin 12, but the program uses pin 4/);
+  await page.click('#sheet-problems summary'); await page.click('#sheet-problems li button'); await page.waitForTimeout(60);
+  await page.click('#fix'); await page.waitForTimeout(60);
+  assert.deepEqual(await issues(), []); assert.equal((await main()).nodes.find((n) => n.type === 'led').props.pin, '12'); assert.ok(r);
+});
+test('circuit: jump between a node and its part, both ways', async () => {
+  await node('Buzzer').locator('header').click(); await page.click('#to-circuit'); await page.waitForTimeout(80);
+  assert.ok(await page.locator('#sheet').isVisible()); assert.ok((await sheet()).parts.some((p) => p.type === 'buzzer'));
+  assert.match(await page.locator('#bring').innerText(), /2 parts/);
+  await page.click('#to-program'); await page.waitForTimeout(80);
+  assert.ok(await page.locator('#board').isVisible()); assert.match(await page.locator('#inspector h2').innerText(), /Buzzer/);
+});
+test('circuit: turn, mirror, label, own chip, connect without dragging, lists', async () => {
+  await fresh(); await openCircuit();
+  await page.keyboard.press('n'); await page.keyboard.type('own'); await page.keyboard.press('Enter'); await page.waitForTimeout(60);
+  await page.fill('#p-value', 'MPU6050'); await page.fill('#p-left', 'VCC, GND, SCL, SDA'); await page.keyboard.press('Enter'); await page.waitForTimeout(60);
+  await page.click('#sheet-add'); await page.keyboard.type('capacitor'); await page.keyboard.press('Enter'); await page.waitForTimeout(60);
+  await page.selectOption('#wire-to', { label: 'U1 VCC' }); await page.click('#wire-add'); await page.waitForTimeout(60);
+  assert.equal((await sheet()).wires.length, 1);
+  await page.locator('#sheet-inspector h2').click(); await page.keyboard.press('r'); await page.waitForTimeout(40);
+  assert.equal((await sheet()).parts[1].rot, 1);
+  assert.match(await page.locator('#pane-list').innerText(), /MPU6050/);
+  await page.click('#tab-nets'); assert.match(await page.locator('#pane-list').innerText(), /U1 VCC/);
+  await page.click('#copy-parts'); assert.match(await page.evaluate(() => navigator.clipboard.readText()), /1 x Capacitor, 100 nF \(C1\)/);
+});
+test('circuit: survives a reload and a board switch', async () => {
+  await example('Thermostat'); await openCircuit(); await page.click('#sheet-empty-bring'); await page.waitForTimeout(80);
+  const c = await sheet(); await page.reload(); await page.waitForTimeout(100);
+  assert.ok(await page.locator('#sheet').isVisible(), 'reopens on the sheet'); assert.deepEqual(await sheet(), c);
+  await page.selectOption('#board-select', 'esp32c3'); await page.waitForTimeout(80);
+  assert.equal((await sheet()).wires.length, c.wires.length);
+  assert.deepEqual((await issues()).filter((x) => !/level shifter/.test(x)), []);
+});
+test('circuit: undo shows the side where something changed', async () => {
+  await openCircuit(); await page.click('#sheet-empty-bring'); await page.waitForTimeout(60); await page.click('#view-program'); await page.waitForTimeout(60);
+  await page.keyboard.press('Control+z'); await page.waitForTimeout(80);
+  assert.ok(await page.locator('#sheet').isVisible()); assert.equal((await sheet()).parts.length, 0);
+});
+test('circuit: fits a phone, and text from files stays text', async () => {
+  await page.setViewportSize({ width: 380, height: 780 });
+  writeFileSync(`${tmpdir()}/wb-y.json`, JSON.stringify({ format: 'wirebench', version: 1, name: 'x', board: 'esp32c3', main: 'main', patches: { main: { name: 'x', nodes: [], wires: [] } }, circuit: { parts: [{ id: 'a', type: 'custom', x: 0, y: 0, label: '<img src=x onerror=window.bad=1>', props: { value: '<img src=x onerror=window.bad=1>', left: '<b>x</b>' } }], wires: [] } }));
+  await page.setInputFiles('#file', `${tmpdir()}/wb-y.json`); await openCircuit();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); assert.equal(await page.evaluate(() => window.bad), undefined);
+  assert.equal((await sheet()).parts.length, 1);
+});

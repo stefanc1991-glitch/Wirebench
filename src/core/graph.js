@@ -2,6 +2,7 @@
 import { NODES } from './nodes.js';
 import { BOARDS, pinsFor, pinCan, capName } from './boards.js';
 import { TYPES, whyNot } from './types.js';
+import { parseCircuit } from './circuit.js';
 
 export const FORMAT = 'wirebench';
 
@@ -258,6 +259,7 @@ export function parseProject(json) {
     for (const w of patch.wires) w.id = okId(w.id) ? w.id : newId('w');
   }
   tidy(p);
+  parseCircuit(p);
   return p;
 }
 

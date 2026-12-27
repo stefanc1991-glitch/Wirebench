@@ -1,0 +1,133 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { PARTS, PART_CATEGORIES } from '../src/core/parts.js';
+import { circuitOf, createPart, describePart, nets, checkCircuit, addFromProgram, addToProgram, missing, followPins, setNodePin, partsList, tidyCircuit, LINKS } from '../src/core/circuit.js';
+import { emptyProject, flatten, parseProject, refitPins, groupNodes, check, createNode } from '../src/core/graph.js';
+import { BOARDS } from '../src/core/boards.js';
+import { NODES } from '../src/core/nodes.js';
+import { EXAMPLES } from '../src/core/examples.js';
+import { routeAll } from '../src/core/route.js';
+
+const sheet = (parts, wires, board = 'esp32s3') => {
+  const p = emptyProject('C'); p.board = board;
+  for (const [id, type, extra = {}] of parts) circuitOf(p).parts.push(createPart(p, type, 0, 0, { id, ...extra }));
+  circuitOf(p).wires = wires.map(([a, b], i) => ({ id: 'v' + i, from: a.split('.'), to: b.split('.') }));
+  const n = wires.length; tidyCircuit(p); assert.equal(circuitOf(p).wires.length, n, 'a wire end is misspelt');
+  return p;
+};
+const says = (p, re) => checkCircuit(p).problems.some((x) => re.test(x.msg));
+
+test('every part is complete, with pins on the grid', () => {
+  const p = emptyProject();
+  for (const [type, d] of Object.entries(PARTS)) {
+    assert.ok(d.title && d.desc && PART_CATEGORIES.includes(d.cat), type);
+    const info = describePart(p, createPart(p, type, 0, 0));
+    assert.ok(info.pins.length, type);
+    assert.equal(new Set(info.pins.map((q) => q.id)).size, info.pins.length, type);
+    for (const q of info.pins) assert.ok(q.x % 10 === 0 && q.y % 10 === 0, `${type}.${q.id} ${q.x},${q.y}`);
+  }
+});
+test('chip pin numbers match the datasheets', () => {
+  const at = (type, no) => PARTS[type].pins.find((p) => p.no === no).name;
+  assert.deepEqual([8, 14, 15, 16].map((n) => at('shift', n)), ['GND', 'SER', 'QA', 'VCC']);
+  assert.deepEqual([1, 3, 4, 8].map((n) => at('timer', n)), ['GND', 'OUT', 'RESET', 'VCC']);
+  assert.deepEqual([1, 8, 9, 16].map((n) => at('hbridge', n)), ['EN1', 'VCC2', 'EN2', 'VCC1']);
+  assert.deepEqual([7, 8, 13, 14].map((n) => at('quad', n)), ['GND', '3Y', '4B', 'VCC']);
+  assert.deepEqual([8, 9, 10, 16].map((n) => at('darlington', n)), ['GND', 'COM', 'OUT7', 'OUT1']);
+});
+test('turning and mirroring', () => {
+  const p = emptyProject(), pins = (e) => describePart(p, createPart(p, 'diode', 100, 100, e)).pins.map((q) => [q.x, q.y, q.d]);
+  assert.deepEqual(pins({}), [[60, 100, 'l'], [140, 100, 'r']]);
+  assert.deepEqual(pins({ rot: 1 }), [[100, 60, 'u'], [100, 140, 'd']]);
+  assert.deepEqual(pins({ flip: true }), [[140, 100, 'r'], [60, 100, 'l']]);
+});
+test('ground symbols and equal name tags are one connection', () => {
+  const p = sheet([['g1', 'gnd'], ['g2', 'gnd'], ['r', 'resistor'], ['b', 'board'], ['t1', 'tag'], ['t2', 'tag'], ['c', 'capacitor']], [['r.A', 'g1.1'], ['r.B', 't1.1'], ['c.A', 't2.1'], ['c.B', 'g2.1']]), n = nets(p);
+  assert.equal(n.netOf('r', 'A'), n.netOf('c', 'B')); assert.equal(n.netOf('r', 'A'), n.netOf('b', 'GND')); assert.equal(n.netOf('b', 'GND'), n.netOf('b', 'GND#2'));
+  assert.equal(n.netOf('r', 'B'), n.netOf('c', 'A')); assert.notEqual(n.netOf('r', 'A'), n.netOf('r', 'B'));
+});
+test('mistakes that break things are caught', () => {
+  assert.ok(says(sheet([['v', 'v33'], ['g', 'gnd']], [['v.1', 'g.1']]), /Short circuit/));
+  assert.ok(says(sheet([['v', 'v5'], ['b', 'board']], [['v.1', 'b.4']]), /3.3 V at most/));
+  assert.ok(!says(sheet([['v', 'v5'], ['b', 'board']], [['v.1', 'b.4']], 'uno'), /3.3 V at most/));
+  assert.ok(says(sheet([['l', 'led'], ['b', 'board'], ['g', 'gnd']], [['b.4', 'l.A'], ['l.K', 'g.1']]), /no resistor/));
+  assert.ok(!says(sheet([['l', 'led'], ['r', 'resistor'], ['b', 'board'], ['g', 'gnd']], [['b.4', 'r.A'], ['r.B', 'l.A'], ['l.K', 'g.1']]), /no resistor|reversed/));
+  // a resistor that merely also hangs on ground doesn't count
+  assert.ok(says(sheet([['l', 'led'], ['r', 'resistor'], ['b', 'board'], ['g', 'gnd']], [['b.4', 'l.A'], ['l.K', 'g.1'], ['r.A', 'g.1']]), /no resistor/));
+  assert.ok(says(sheet([['a', 'and'], ['o', 'or']], [['a.Y', 'o.Y']]), /Two outputs/));
+  assert.ok(says(sheet([['u', 'ultrasonic'], ['b', 'board']], [['u.ECHO', 'b.5']]), /gives 5 V/));
+  assert.ok(says(sheet([['m', 'motor'], ['b', 'board']], [['m.1', 'b.5']]), /too much current/));
+  assert.ok(says(sheet([['t', 'timer'], ['g', 'gnd']], [['t.GND', 'g.1']]), /VCC isn’t connected/));
+});
+test('every program part has a place on the sheet', () => {
+  for (const [type, d] of Object.entries(NODES)) if (d.bench && d.bench !== 'serial') assert.ok(LINKS[type], type);
+});
+test('parts drawn from the program are correct on every board', () => {
+  for (const e of EXAMPLES) for (const board of Object.keys(BOARDS)) {
+    const p = structuredClone(e.project); p.board = board; refitPins(p);
+    const added = addFromProgram(p), r = checkCircuit(p), where = `${e.name} on ${board}`;
+    assert.ok(added.length > 2, where);
+    assert.deepEqual(r.problems.filter((x) => !/level shifter/.test(x.msg)), [], where);
+    assert.deepEqual(missing(p), [], where);
+    assert.deepEqual(addFromProgram(p), [], where + ': a second time adds nothing');
+    const boxes = p.circuit.parts.filter((x) => !['gnd', 'v33', 'v5'].includes(x.type)).map((x) => describePart(p, x).bounds);
+    boxes.forEach((a, i) => boxes.slice(i + 1).forEach((b) => assert.ok(a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1], where + ': parts overlap')));
+  }
+});
+test('every hardware node type gets a correct circuit, also with active-low LEDs', () => {
+  for (const board of ['esp32s3', 'esp32c3', 'uno']) for (const type of Object.keys(LINKS)) for (const active of ['high', 'low']) {
+    const p = emptyProject(); p.board = board;
+    const n = createNode(p, type, 0, 0); if ('active' in n.props) n.props.active = active;
+    p.patches.main.nodes.push(n); addFromProgram(p);
+    assert.deepEqual(checkCircuit(p).problems.filter((x) => !/level shifter/.test(x.msg)), [], `${type} ${active} ${board}`);
+  }
+});
+test('a different wire is noticed, and can be taken over by the program', () => {
+  const p = structuredClone(EXAMPLES.find((e) => e.name === 'Blink').project); addFromProgram(p);
+  const b = p.circuit.parts.find((x) => x.type === 'board'), w = p.circuit.wires.find((x) => [x.from[0], x.to[0]].includes(b.id));
+  (w.from[0] === b.id ? w.from : w.to)[1] = '12';
+  const x = checkCircuit(p).problems[0];
+  assert.match(x.msg, /wired to pin 12, but the program uses pin 4/);
+  setNodePin(p, x.fix.key, x.fix.prop, x.fix.pin);
+  assert.deepEqual(checkCircuit(p).problems, []); assert.equal(p.patches.main.nodes.find((n) => n.type === 'led').props.pin, '12');
+});
+test('links survive grouping nodes, and pins inside custom nodes can be set', () => {
+  const p = structuredClone(EXAMPLES.find((e) => e.name === 'Touch lamp').project); addFromProgram(p);
+  groupNodes(p, 'main', ['btn', 'tog'], 'Switch');
+  assert.deepEqual(checkCircuit(p).problems, []); assert.deepEqual(missing(p), []);
+  const key = flatten(p).nodes.find((n) => n.type === 'button').key; setNodePin(p, key, 'pin', '15');
+  assert.equal(flatten(p).byKey.get(key).props.pin, '15');
+});
+test('wires follow pins to another board', () => {
+  const p = structuredClone(EXAMPLES.find((e) => e.name === 'Thermostat').project); addFromProgram(p);
+  const pins = () => new Map(flatten(p).nodes.flatMap((n) => (n.def.props ?? []).filter((q) => q.kind === 'pin').map((q) => [n.key + q.id, n.props[q.id]])));
+  const wires = p.circuit.wires.length;
+  for (const to of ['esp32', 'uno', 'pico', 'esp32c3']) {
+    const before = p.board, a = pins(), i2c = BOARDS[before].i2c; p.board = to; refitPins(p);
+    const b = pins(), moves = new Map([...a].map(([k, v]) => [v, b.get(k)])); BOARDS[to].i2c.forEach((x, i) => moves.set(i2c[i], x));
+    followPins(p, moves, before);
+    assert.equal(p.circuit.wires.length, wires, to);
+    assert.deepEqual(checkCircuit(p).problems.filter((x) => x.level === 'error'), [], to);
+  }
+});
+test('a part can be added to the program with the pin it is wired to', () => {
+  const p = sheet([['s', 'servo'], ['b', 'board']], [['s.SIG', 'b.7']]), n = addToProgram(p, 's', 'servo');
+  assert.equal(n.props.pin, '7'); assert.ok(check(p).ok); assert.deepEqual(missing(p), []);
+});
+test('files with a circuit: round trip, old files, bad files', () => {
+  const p = structuredClone(EXAMPLES[0].project); assert.equal(parseProject(p).circuit, undefined);
+  addFromProgram(p); assert.deepEqual(parseProject(JSON.stringify(p)), JSON.parse(JSON.stringify(p)));
+  assert.throws(() => parseProject({ ...p, circuit: { parts: 1 } }), /damaged/);
+  const odd = parseProject({ ...p, circuit: { parts: [null, { id: 'a', type: 'constructor' }, { id: 'b', type: 'led', rot: -1 }], wires: [null, { from: ['b', 'A'], to: ['x', 'y'] }] } });
+  assert.equal(odd.circuit.parts.length, 1); assert.equal(odd.circuit.parts[0].rot, 3); assert.equal(odd.circuit.wires.length, 0);
+});
+test('the parts list counts equal parts together', () => {
+  const rows = partsList(sheet([['a', 'resistor'], ['b', 'resistor'], ['c', 'resistor', { props: { value: '1 kΩ' } }], ['g', 'gnd']], []));
+  assert.deepEqual(rows.map((r) => [r.title, r.value, r.refs]), [['Resistor', '10 kΩ', ['R1', 'R2']], ['Resistor', '1 kΩ', ['R3']]]);
+});
+test('wires are square, start and end on their pins, and go around parts', () => {
+  const [a, b] = routeAll([{ a: { x: 0, y: 0, d: 'r' }, b: { x: 200, y: 0, d: 'l' }, net: 1 }, { a: { x: 0, y: 40, d: 'r' }, b: { x: 200, y: -40, d: 'l' }, net: 2 }], [[60, -30, 120, 30]]);
+  for (const w of [a, b]) for (let i = 1; i < w.length; i++) assert.ok(w[i].x === w[i - 1].x || w[i].y === w[i - 1].y);
+  assert.deepEqual([a[0], a.at(-1)], [{ x: 0, y: 0 }, { x: 200, y: 0 }]);
+  assert.ok(a.some((p) => Math.abs(p.y) >= 30));
+});
