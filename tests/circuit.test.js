@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PARTS, PART_CATEGORIES } from '../src/core/parts.js';
-import { circuitOf, createPart, describePart, nets, checkCircuit, addFromProgram, addToProgram, missing, followPins, setNodePin, partsList, tidyCircuit, linkProgram, LINKS } from '../src/core/circuit.js';
+import { circuitOf, createPart, describePart, nets, checkCircuit, addFromProgram, addToProgram, missing, followPins, setNodePin, partsList, tidyCircuit, linkProgram, setRef, LINKS } from '../src/core/circuit.js';
 import { emptyProject, flatten, parseProject, refitPins, groupNodes, check, createNode } from '../src/core/graph.js';
 import { BOARDS } from '../src/core/boards.js';
 import { NODES } from '../src/core/nodes.js';
@@ -66,6 +66,13 @@ test('mistakes that break things are caught', () => {
   assert.ok(says(sheet([['u', 'ultrasonic'], ['b', 'board']], [['u.ECHO', 'b.5']]), /gives 5 V/));
   assert.ok(says(sheet([['m', 'motor'], ['b', 'board']], [['m.1', 'b.5']]), /too much current/));
   assert.ok(says(sheet([['t', 'timer'], ['g', 'gnd']], [['t.GND', 'g.1']]), /VCC isn’t connected/));
+});
+test('designators: the lowest free number, IC for chips and boards, and changed by hand', () => {
+  const p = sheet([['a', 'timer'], ['b', 'shift'], ['c', 'resistor'], ['d', 'mcu'], ['e', 'board'], ['f', 'rtc']], []), refs = () => circuitOf(p).parts.map((x) => x.ref).join(' ');
+  assert.equal(refs(), 'IC1 IC2 R1 IC3 IC4 M1');
+  assert.equal(setRef(p, 'b', 'IC 7'), true); assert.equal(setRef(p, 'a', 'ic7'), false); assert.equal(refs(), 'IC1 IC7 R1 IC3 IC4 M1');
+  assert.equal(createPart(p, 'timer', 0, 0).ref, 'IC2'); assert.equal(setRef(p, 'b', ''), true); assert.equal(refs(), 'IC1 IC2 R1 IC3 IC4 M1');
+  assert.equal(createPart(p, 'gnd', 0, 0).ref, undefined);
 });
 test('display and clock modules: pins as on the module, and 3.3 V advice', () => {
   const names = (t) => PARTS[t].pins.map((p) => p.name).join(' ');

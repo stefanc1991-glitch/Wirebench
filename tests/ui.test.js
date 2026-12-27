@@ -215,13 +215,23 @@ test('circuit: turn, mirror, label, own chip, connect without dragging, lists', 
   await page.keyboard.press('n'); await page.keyboard.type('own'); await page.keyboard.press('Enter'); await page.waitForTimeout(60);
   await page.fill('#p-value', 'MPU6050'); await page.fill('#p-left', 'VCC, GND, SCL, SDA'); await page.keyboard.press('Enter'); await page.waitForTimeout(60);
   await page.click('#sheet-add'); await page.keyboard.type('capacitor'); await page.keyboard.press('Enter'); await page.waitForTimeout(60);
-  await page.selectOption('#wire-to', { label: 'U1 VCC' }); await page.click('#wire-add'); await page.waitForTimeout(60);
+  await page.selectOption('#wire-to', { label: 'IC1 VCC' }); await page.click('#wire-add'); await page.waitForTimeout(60);
   assert.equal((await sheet()).wires.length, 1);
   await page.locator('#sheet-inspector h2').click(); await page.keyboard.press('r'); await page.waitForTimeout(40);
   assert.equal((await sheet()).parts[1].rot, 1);
   assert.match(await page.locator('#pane-list').innerText(), /MPU6050/);
-  await page.click('#tab-nets'); assert.match(await page.locator('#pane-list').innerText(), /U1 VCC/);
+  await page.click('#tab-nets'); assert.match(await page.locator('#pane-list').innerText(), /IC1 VCC/);
   await page.click('#copy-parts'); assert.match(await page.evaluate(() => navigator.clipboard.readText()), /1 x Capacitor, 100 nF \(C1\)/);
+});
+test('circuit: designators count up from the lowest free number and can be changed', async () => {
+  await fresh(); await openCircuit(); const refs = async () => (await sheet()).parts.map((p) => p.ref);
+  const add = async (name) => { await page.click('#sheet-add'); await page.keyboard.type(name); await page.keyboard.press('Enter'); await page.waitForTimeout(60); };
+  await add('NE555'); await add('74HC595'); assert.deepEqual(await refs(), ['IC1', 'IC2']);
+  const rename = async (v) => { await page.fill('#p-ref', v); await page.press('#p-ref', 'Enter'); await page.waitForTimeout(60); };
+  await rename('ic1'); assert.deepEqual(await refs(), ['IC1', 'IC2']); assert.equal(await page.inputValue('#p-ref'), 'IC2'); assert.match(await page.innerText('#toast'), /already used/);
+  await rename('IC3'); assert.match(await page.textContent('#sheet-svg'), /IC3/); await add('NE555'); assert.deepEqual(await refs(), ['IC1', 'IC3', 'IC2']);
+  await add('NE555'); assert.deepEqual(await refs(), ['IC1', 'IC3', 'IC2', 'IC4']);
+  await rename('CLOCK'); await page.reload(); await page.waitForTimeout(100); assert.deepEqual(await refs(), ['IC1', 'IC3', 'IC2', 'CLOCK']);
 });
 test('circuit: survives a reload and a board switch', async () => {
   await example('Thermostat'); await openCircuit(); await page.click('#sheet-empty-bring'); await page.waitForTimeout(80);
@@ -322,7 +332,7 @@ test('circuit: boards are modules, and the program is linked to the one you choo
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
   await page.click('#link-program'); await page.waitForTimeout(60);
   assert.deepEqual(await kinds(), [['mcu', 'esp32c3'], ['board', undefined]]); assert.equal(await board(), 'esp32s3'); assert.equal(await page.inputValue('#board-select'), 'esp32s3');
-  await page.selectOption('#board-select', { label: 'U1 ESP32-C3' }); await page.waitForTimeout(60); assert.equal(await board(), 'esp32c3'); assert.equal((await sheet()).parts[0].type, 'board');
+  await page.selectOption('#board-select', { label: 'IC1 ESP32-C3' }); await page.waitForTimeout(60); assert.equal(await board(), 'esp32c3'); assert.equal((await sheet()).parts[0].type, 'board');
   await page.keyboard.press('Control+z'); await page.waitForTimeout(60); assert.equal(await board(), 'esp32s3'); assert.equal((await sheet()).parts[1].type, 'board');
   await page.reload(); await page.waitForTimeout(100); assert.deepEqual(await kinds(), [['mcu', 'esp32c3'], ['board', undefined]]);
   await page.locator('.part.mcu .grab').click({ force: true }); await page.click('#unlink-program'); await page.waitForTimeout(60); assert.deepEqual(await kinds(), [['mcu', 'esp32c3'], ['mcu', 'esp32s3']]);

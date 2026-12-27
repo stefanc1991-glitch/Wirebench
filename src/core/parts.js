@@ -22,10 +22,10 @@ function box(left, right, dip = false) {
 /** A DIP chip: names listed by pin number, 1 to n. */
 const dip = (...names) => box(names.slice(0, names.length / 2), names.slice(names.length / 2).reverse(), true);
 
-const chip = (title, desc, shape, more = {}) => ({ title, cat: 'Chips', ref: 'U', desc, ...shape, ...more });
+const chip = (title, desc, shape, more = {}) => ({ title, cat: 'Chips', ref: 'IC', desc, ...shape, ...more });
 const module = (title, desc, shape, more = {}) => ({ title, cat: 'Modules', ref: 'M', desc, ...shape, ...more });
 const gate = (title, path, bubble, keywords) => ({
-  title, cat: 'Logic gates', ref: 'U', keywords, desc: 'One gate of a logic chip. The chip itself also needs power and ground.',
+  title, cat: 'Logic gates', ref: 'IC', keywords, desc: 'One gate of a logic chip. The chip itself also needs power and ground.',
   pins: [P('A', -50, -10, 'l', { k: 'in' }), P('B', -50, 10, 'l', { k: 'in' }), P('Y', 50, 0, 'r', { k: 'out' })],
   draw: [['path', path], ['path', `M-50-10H-21M-50 10H-21M${bubble ? 33 : 25} 0H50`], ...(bubble ? [['circle', 29, 0, 4]] : [])], bounds: [-28, -20, 33, 20],
 });
@@ -46,7 +46,7 @@ export function boardPart(board) {
     const half = Math.ceil(pins.length / 2), sides = [pins.slice(0, half), pins.slice(half)];
     const shape = box([['3V3', 'rail'], ...sides[0].map((p) => [p.name]), ['GND', 'rail']], [['5V', 'rail'], ...sides[1].map((p) => [p.name]), ['GND', 'rail']]);
     for (const p of shape.pins) p.gpio = pins.find((q) => q.name === p.name)?.id;
-    PER_BOARD.set(board, { title: BOARDS[board].name, cat: 'Modules', ref: 'U', desc: 'Your program runs on this board. The pins it can use are in number order, not where they sit on the real board.', ...shape, props: [] });
+    PER_BOARD.set(board, { title: BOARDS[board].name, cat: 'Modules', ref: 'IC', desc: 'Your program runs on this board. The pins it can use are in number order, not where they sit on the real board.', ...shape, props: [] });
   }
   return PER_BOARD.get(board);
 }
@@ -93,8 +93,8 @@ export const PARTS = {
   pnp: { ...transistor('PNP transistor', 'Switches the plus side of small loads. The base needs a resistor.', [P('B', -40, 0, 'l'), P('E', 20, -40, 'u'), P('C', 20, 40, 'd')], [['path', BJT], ['circle', 4, 0, 27], ['solid', 'M-5-8L6-9L1-17z']]), props: [val('2N3906')] },
   nmos: { ...transistor('N-channel MOSFET', 'Switches motors, strips and other heavier loads. Pick a “logic level” type for 3.3 V boards.', [P('G', -40, 0, 'l'), P('D', 20, -40, 'u'), P('S', 20, 40, 'd')], [['path', FET], ['circle', 4, 0, 27], ['solid', 'M-4 0L5-4V4z']]), props: [val('IRLZ44N')] },
   pmos: { ...transistor('P-channel MOSFET', 'Switches the plus side of a load.', [P('G', -40, 0, 'l'), P('S', 20, -40, 'u'), P('D', 20, 40, 'd')], [['path', 'M-40 0H-13M-13-14V14M-5-19V-9M-5-5V5M-5 9V19M-5-14H20V-40M-5 14H20V40M-5 0H20V-14'], ['circle', 4, 0, 27], ['solid', 'M8 0L-1-4V4z']]), props: [val('IRF9540')] },
-  regulator: { title: 'Voltage regulator', cat: 'Semiconductors', ref: 'U', desc: 'Makes a steady lower voltage, such as 3.3 V from 5 V. Needs capacitors on both sides.', keywords: '7805 ams1117 ldo', ...box([['IN', 'power'], ['GND', 'gnd']], [['OUT']]), props: [val('AMS1117-3.3')] },
-  opto: { title: 'Optocoupler', cat: 'Semiconductors', ref: 'U', desc: 'Passes a signal by light, so two circuits stay apart. The LED side needs a resistor.', keywords: 'pc817 isolation', ...dip('A', 'K', 'E', 'C'), props: [val('PC817')] },
+  regulator: { title: 'Voltage regulator', cat: 'Semiconductors', ref: 'IC', desc: 'Makes a steady lower voltage, such as 3.3 V from 5 V. Needs capacitors on both sides.', keywords: '7805 ams1117 ldo', ...box([['IN', 'power'], ['GND', 'gnd']], [['OUT']]), props: [val('AMS1117-3.3')] },
+  opto: { title: 'Optocoupler', cat: 'Semiconductors', ref: 'IC', desc: 'Passes a signal by light, so two circuits stay apart. The LED side needs a resistor.', keywords: 'pc817 isolation', ...dip('A', 'K', 'E', 'C'), props: [val('PC817')] },
 
   and: gate('AND gate', ANDS, false, '7408'), or: gate('OR gate', ORS, false, '7432'), xor: gate('XOR gate', XORS, false, '7486'),
   nand: gate('NAND gate', ANDS, true, '7400'), nor: gate('NOR gate', ORS, true, '7402'), xnor: gate('XNOR gate', XORS, true, '74266'),

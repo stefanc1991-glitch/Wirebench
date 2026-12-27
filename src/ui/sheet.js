@@ -3,7 +3,7 @@ import { h, $, icon, fill } from './dom.js';
 import { store, sim, edit, changed, reveal, revealPart, setView } from './store.js';
 import { newId } from '../core/graph.js';
 import { PART_LIST, PARTS } from '../core/parts.js';
-import { circuitOf, createPart, describePart, addFromProgram, addToProgram, nodeTypesFor, linkedNode, hardware, setNodePin, partsList, LINKS, wireRun, eraseWires, eraseParts, linkProgram, unlinkProgram } from '../core/circuit.js';
+import { circuitOf, createPart, describePart, addFromProgram, addToProgram, nodeTypesFor, linkedNode, hardware, setNodePin, partsList, LINKS, wireRun, eraseWires, eraseParts, linkProgram, unlinkProgram, setRef } from '../core/circuit.js';
 import { BOARDS } from '../core/boards.js';
 import { NODES } from '../core/nodes.js';
 import { routeAll } from '../core/route.js';
@@ -327,6 +327,12 @@ export function renderSheetInspector() {
   const row = (text, input, fid) => h('label', { class: 'field', for: fid }, h('span', {}, text), input);
   const field = (text, fid, value, on, more) => row(text, h('input', { type: 'text', id: fid, 'data-fid': fid, value, onchange: (e) => on(e.target.value.trim()), ...more }), fid);
   const fields = [];
+  if (part.ref) fields.push(row('Designator', h('input', { type: 'text', id: 'p-ref', 'data-fid': 'p-ref', value: part.ref, maxlength: 12, spellcheck: 'false', onchange: (e) => {
+    const text = e.target.value.replace(/\s+/g, '');
+    if (text === part.ref) { e.target.value = part.ref; return; }
+    if (setRef(structuredClone(store.project), id, text)) return edit((project) => { setRef(project, id, text); });
+    e.target.value = part.ref; toast(`${text} is already used by another part.`);
+  } }), 'p-ref'));
   if (!d.plain && !['custom', 'sensor', 'board'].includes(part.type)) fields.push(field('Label', 'p-label', part.label ?? '', (v) => set((p) => { if (v) p.label = v; else delete p.label; }), { placeholder: 'What it’s for' }));
   for (const q of PARTS[part.type].props ?? []) fields.push(q.kind === 'choice'
     ? row(q.label, h('select', { id: 'p-' + q.id, 'data-fid': 'p-' + q.id, onchange: (e) => set((p) => { p.props[q.id] = e.target.value; }) }, q.options.map(([v, l]) => h('option', { value: v, selected: v === part.props[q.id] }, l))), 'p-' + q.id)

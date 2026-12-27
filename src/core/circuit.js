@@ -25,15 +25,29 @@ export function describePart(project, part) {
   return { ...def, type: part.type, props: def.props ?? [], pins, bounds: [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])] };
 }
 
+const refsInUse = (project, except) => new Set(circuitOf(project).parts.filter((p) => p.id !== except && p.ref).map((p) => p.ref.toUpperCase()));
+/** The designator a part of this type gets by itself, such as IC1: the lowest number that isn't in use. */
+export function freeRef(project, type, except) {
+  const letters = (type === 'board' || type === 'mcu' ? boardPart(project.board) : PARTS[type]).ref;
+  if (!letters) return undefined;
+  const used = refsInUse(project, except);
+  let n = 1; while (used.has(letters + n)) n++;
+  return letters + n;
+}
+/** Gives a part another designator, or its usual one when the text is empty. Returns false when another part has it already. */
+export function setRef(project, id, text) {
+  const part = circuitOf(project).parts.find((p) => p.id === id), ref = text.replace(/\s+/g, '').slice(0, 12) || freeRef(project, part.type, id);
+  if (refsInUse(project, id).has(ref.toUpperCase())) return false;
+  part.ref = ref;
+  return true;
+}
+
 export function createPart(project, type, x, y, extra = {}) {
-  const def = type === 'board' ? boardPart(project.board) : type === 'mcu' ? { ...PARTS.mcu, ref: 'U' } : PARTS[type];
+  const def = type === 'board' ? boardPart(project.board) : PARTS[type];
   const props = Object.fromEntries((def.props ?? []).map((p) => [p.id, p.v]));
   const part = { id: newId('c'), type, x, y, rot: 0, flip: false, ...extra, props: { ...props, ...extra.props } };
-  if (def.ref && !part.ref) {
-    const used = new Set(circuitOf(project).parts.map((p) => p.ref));
-    let n = 1; while (used.has(def.ref + n)) n++;
-    part.ref = def.ref + n;
-  }
+  const ref = part.ref || freeRef(project, type);
+  if (ref) part.ref = ref;
   return part;
 }
 
