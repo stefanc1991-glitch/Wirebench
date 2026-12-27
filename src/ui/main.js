@@ -3,6 +3,7 @@ import { store, sim, boot, restart, edit, undo, redo, openProject, goTo, endMerg
 import { initCanvas, renderCanvas, renderLive, fit, zoom, showNode, openPalette, actions, select } from './canvas.js';
 import { closePalette } from './palette.js';
 import { initSheet, renderSheet, renderSheetInspector, renderLists, showSheetTab, sheetLive, fitSheet, zoomSheet, showPart, openParts, bringParts, sheetActions, selectParts, partsText } from './sheet.js';
+import { disk, startDisk, saveNow, keepNew } from './disk.js';
 import { renderLibrary, renderTop, renderInspector, renderCode, openUpload, openProjects, changeBoard, copyText, saveFile, sketchName } from './panels.js';
 import { renderBench, benchLive, clearConsole } from './bench.js';
 import { EXAMPLES } from '../core/examples.js';
@@ -72,7 +73,7 @@ frame.rest = 0;
 function keys(e) {
   if (document.querySelector('dialog[open]')) return;
   const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase(), typing = e.target.matches('input:not([type=checkbox]):not([type=range]), textarea, select');
-  if (mod && k === 's') { e.preventDefault(); return saveFile(`${sketchName()}.wirebench.json`, JSON.stringify(store.project, null, 2)); }
+  if (mod && k === 's') { e.preventDefault(); return disk.on ? saveNow() : saveFile(`${sketchName()}.wirebench.json`, JSON.stringify(store.project, null, 2)); }
   if (typing) { if (e.key === 'Enter' && e.target.matches('input')) e.target.blur(); if (e.key === 'Escape') e.target.blur(); return; }
   if (e.target.closest('.push')) return;
   const run = (f) => { e.preventDefault(); f(); }, sheet = store.view === 'circuit', act = sheet ? sheetActions : actions;
@@ -127,7 +128,7 @@ function start(saved) {
   on('file', async (e) => {
     const f = e.target.files[0]; e.target.value = '';
     if (!f) return;
-    try { openProject(await f.text()); toast(`Opened “${store.project.name}”.`); } catch (x) { toast(x.message); }
+    try { if (disk.on) await keepNew(await f.text(), true); else openProject(await f.text()); toast(`Opened “${store.project.name}”.`); } catch (x) { toast(x.message); }
   }, 'change');
   for (const d of document.querySelectorAll('dialog')) { d.querySelector('.x').append(icon('close')); d.addEventListener('click', (e) => { if (e.target === d || e.target.closest('.x')) d.close(); }); }
   addEventListener('keydown', keys);
@@ -141,6 +142,7 @@ function start(saved) {
 }
 const hot = window.claude?.hot;
 hot?.snapshot?.(() => ({ project: store.project, view: store.view }));
-if (hot?.ready) hot.ready(start); else start(hot?.data ?? {});
+if (disk.on) startDisk(start);
+else if (hot?.ready) hot.ready(start); else start(hot?.data ?? {});
 // For tests and curious people: open the browser console and look around.
 window.wirebench = { store, sim };

@@ -21,6 +21,8 @@ export const store = {
   result: null, output: null,
   past: [], future: [], lastMerge: null,
   listeners: [],
+  /** Set in the desktop app, where projects are files. Otherwise the project is kept in the browser. */
+  keeper: null,
 };
 export const sim = { it: new Simulator(store.controls) };
 
@@ -45,7 +47,7 @@ function settle() {
   sheet.result = checkCircuit(store.project, store.result.flat);
   sheet.missing = missing(store.project, store.result.flat);
   sim.it.load(store.project);
-  write(KEY, JSON.stringify(store.project));
+  if (store.keeper) store.keeper(); else write(KEY, JSON.stringify(store.project));
 }
 function trailValid() {
   const t = store.trail, last = t[t.length - 1], up = store.project.patches[t[t.length - 2].patch];
@@ -67,6 +69,8 @@ export function edit(fn, merge = null) {
   changed({ merge });
   return r;
 }
+/** Follow the name of the project's file, without an undo step. */
+export function followName(name) { store.project.name = name; settle(); changed(); }
 export const endMerge = () => { store.lastMerge = null; };
 function travel(from, to) {
   if (!from.length) return;
@@ -86,7 +90,12 @@ export const redo = () => travel(store.future, store.past);
 
 export function openProject(json) {
   const p = parseProject(json);
-  edit((_) => { store.project = p; });
+  if (store.keeper) {
+    // Each file has its own history: undo must never put one project into another one's file.
+    store.project = p; store.past = []; store.future = []; store.lastMerge = null;
+    store.trail = [{ patch: p.main, key: '' }];
+    settle();
+  } else edit((_) => { store.project = p; });
   store.trail = [{ patch: p.main, key: '' }];
   store.selected.clear(); store.sheet.selected.clear(); store.sheet.wire = null;
   store.controls.clear();

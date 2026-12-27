@@ -2,7 +2,10 @@
 
 Visual programming for Arduino-style boards. Wire nodes together, try the program in the browser with simulated parts, then upload the generated sketch with Arduino IDE 2.
 
-Open `dist/wirebench.html` in a browser. It needs no server or account, and works offline (without a connection it falls back to system fonts).
+There are two ways to use it:
+
+- **Windows app.** Download `Wirebench-windows.zip`, extract it and start `Wirebench.exe`. It needs no installation, and projects are saved in the same folder. `LEES MIJ.txt` in the zip has the details, in Dutch.
+- **In a browser.** Open `dist/wirebench.html`. It needs no server or account, and works offline (without a connection it falls back to system fonts).
 
 ## How it works
 
@@ -20,22 +23,34 @@ The **Circuit** view shows how the real parts are connected. `src/core/parts.js`
 - `LINKS` says which part stands for which program node. `recipe()` holds the standard wiring drawn for each.
 - The checks look for well-known mistakes (shorts, 5 V on a 3.3 V pin, an LED without a resistor). They don't simulate voltages or currents.
 
+## The Windows app
+
+`Wirebench.exe` (`desktop/launcher.c`) starts the Python in `app/python` with `desktop/wirebench.py`. That runs a small web server, reachable from the same computer only, and opens the editor in a Microsoft Edge window without tabs. It uses Python's standard library alone.
+
+- `src/ui/disk.js` keeps each project in its own file in `projects/`. It saves shortly after each change. The browser version doesn't use it.
+- A file that was changed elsewhere is never overwritten: your version gets a new name. Deleted projects move to `projects/deleted/`.
+- The app stops a few seconds after its last window closes.
+- To update, replace `app` and `Wirebench.exe`. Projects stay where they are.
+
 | Path | What's there |
 |---|---|
 | `src/core/` | Node library, boards, type rules, formula parser, code generator, simulator. No browser code. |
 | `src/ui/` | The editor |
+| `desktop/` | The Windows app and the script that builds its zip |
 | `tests/` | See below |
 
 ## Working on it
 
     npm install
     npm run build        # writes dist/wirebench.html
-    npm test             # needs g++ and Chrome (set CHROME to its path)
+    npm run desktop      # writes dist/Wirebench-windows.zip; needs Python 3 and MinGW-w64
+    npm test             # needs the two builds above, g++ and Chrome (set CHROME to its path)
 
 - `tests/host.test.js` compiles random projects with a fake clock and compares every output with the simulator, each millisecond. Set `RANDOM_PROJECTS` for more.
 - `tests/compile-cores.mjs <board> [count]` compiles sketches against the real Arduino cores and libraries.
 - `tests/avr-emulator.mjs` runs a real Uno build on an emulated chip.
+- `tests/desktop.test.js` runs the app's Python with a temporary folder and drives its window in Chrome.
 
-The last two need toolchains, given as JSON in `CORES`: `avr` (Arduino AVR core), `libs` (folder of library checkouts), `esp32core`, `sdk` (`esp32s3`, `esp32c3`, `esp32` library folders), `xtensa` and `riscv` (compilers).
+The core and emulator tests need toolchains, given as JSON in `CORES`: `avr` (Arduino AVR core), `libs` (folder of library checkouts), `esp32core`, `sdk` (`esp32s3`, `esp32c3`, `esp32` library folders), `xtensa` and `riscv` (compilers).
 
 To add a node, add an entry to `NODES`. The random tests pick it up by themselves.

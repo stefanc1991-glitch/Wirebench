@@ -1,0 +1,36 @@
+WIREBENCH
+=========
+
+Starten
+-------
+1. Pak de hele zip uit (rechtsklik > Alles uitpakken). Start hem niet vanuit de zip.
+2. Dubbelklik op Wirebench.exe.
+
+Er hoeft niets geinstalleerd te worden. Alles zit in deze map, ook Python.
+Het venster gebruikt Microsoft Edge, dat standaard in Windows 10 en 11 zit.
+
+Meldt Windows de eerste keer "Uw pc is beschermd"? Dat komt doordat het
+programma geen betaalde digitale handtekening heeft. Kies "Meer informatie"
+en dan "Toch uitvoeren". Wordt het startbestand helemaal tegengehouden,
+probeer dan "Start Wirebench.cmd".
+
+Snelkoppeling
+-------------
+Klik in Wirebench op Projects > Desktop shortcut. Doe dat per computer.
+
+Waar staat wat
+--------------
+projects\          je projecten, een bestand per project
+projects\deleted\  projecten die je hebt verwijderd
+sketches\          de Arduino-code die je opent in Arduino IDE
+app\               het programma zelf
+
+Naar een andere computer
+------------------------
+Kopieer de hele map, bijvoorbeeld op een usb-stick. Je projecten gaan mee.
+Alleen je projecten meenemen kan ook: kopieer dan de map projects.
+
+Nieuwe versie
+-------------
+Sluit Wirebench. Vervang de map app en Wirebench.exe door die uit de nieuwe
+zip. Laat projects en sketches staan.

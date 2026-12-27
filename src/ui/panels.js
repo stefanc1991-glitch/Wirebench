@@ -1,4 +1,5 @@
 // Everything around the board: node library, inspector, code, problems and dialogs.
+import { disk, listFiles, openFile, keepNew, duplicateFile, deleteFile, showFolder, makeShortcut, openInIde } from './disk.js';
 import { h, $, icon } from './dom.js';
 import { store, patch, here, nodeById, look, edit, changed, goInto, goTo, openProject, reveal } from './store.js';
 import { isCustom, flatten, capFor, refitPins, emptyProject, newId, createNode, uses, CATEGORIES } from '../core/library.js';
@@ -197,7 +198,8 @@ export function openUpload() {
   const core = board.family === 'esp32' ? ['Install “esp32” by Espressif Systems in the Boards Manager, version 3 or newer. Then choose ', h('b', {}, IDE_BOARD[store.project.board]), ' and your port.'] : board.family === 'rp2040' ? ['Install a Raspberry Pi Pico package in the Boards Manager. Then choose ', h('b', {}, IDE_BOARD.pico), ' and your port.'] : ['Choose ', h('b', {}, IDE_BOARD[store.project.board]), ' and your port.'];
   body.replaceChildren(
     h('ol', {},
-      h('li', {}, h('p', {}, 'Take the code to Arduino IDE 2. Either paste it into a new sketch, or save the file and open it. The IDE offers to make a folder for it: say yes.'), h('div', { class: 'acts' }, h('button', { type: 'button', class: 'main', id: 'up-copy', onclick: () => copyText(g.code, 'Code') }, 'Copy code'), h('button', { type: 'button', id: 'up-save', onclick: () => saveFile(`${sketchName()}.ino`, g.code) }, `Save ${sketchName()}.ino`))),
+      disk.on ? h('li', {}, h('p', {}, 'Open the code in Arduino IDE 2. It’s saved in the sketches folder next to your projects.'), h('div', { class: 'acts' }, h('button', { type: 'button', class: 'main', id: 'up-ide', onclick: () => openInIde(sketchName(), g.code) }, 'Open in Arduino IDE'), h('button', { type: 'button', id: 'up-copy', onclick: () => copyText(g.code, 'Code') }, 'Copy code')))
+        : h('li', {}, h('p', {}, 'Take the code to Arduino IDE 2. Either paste it into a new sketch, or save the file and open it. The IDE offers to make a folder for it: say yes.'), h('div', { class: 'acts' }, h('button', { type: 'button', class: 'main', id: 'up-copy', onclick: () => copyText(g.code, 'Code') }, 'Copy code'), h('button', { type: 'button', id: 'up-save', onclick: () => saveFile(`${sketchName()}.ino`, g.code) }, `Save ${sketchName()}.ino`))),
       h('li', {}, h('p', {}, ...core)),
       g.libraries.length > 0 && h('li', {}, h('p', {}, 'Install in the Library Manager: '), h('ul', {}, g.libraries.map((l) => h('li', {}, h('b', {}, l)))), h('p', {}, 'If it asks to install other libraries they need, choose “Install all”.')),
       usb && h('li', {}, h('p', {}, 'If your USB cable goes straight to the chip (most small S3 and C3 boards), set ', h('b', {}, 'Tools › USB CDC On Boot › Enabled'), '. Otherwise the Serial Monitor stays empty.')),
@@ -207,14 +209,35 @@ export function openUpload() {
 }
 
 // ------------------------------------------------------------------ project menu
+const examples = (pick) => [h('h3', {}, 'Examples'),
+  h('ul', { class: 'examples' }, EXAMPLES.map((e) => h('li', {}, h('button', { type: 'button', onclick: () => { const p = structuredClone(e.project); p.board = store.project.board; refitPins(p); pick(p); } }, h('b', {}, e.name), h('span', {}, e.about)))))];
+const blank = () => { const p = emptyProject('My project'); p.board = store.project.board; return p; };
 export function openProjects() {
+  if (disk.on) return openFolder();
   const d = $('projects'), pick = (p) => { d.close(); openProject(p); toast(`Opened “${p.name}”. Undo brings your last project back.`); };
   d.querySelector('.body').replaceChildren(
-    h('div', { class: 'acts' }, h('button', { type: 'button', id: 'pr-new', onclick: () => { const p = emptyProject('My project'); p.board = store.project.board; pick(p); } }, 'New, empty'), h('button', { type: 'button', id: 'pr-open', onclick: () => { d.close(); $('file').click(); } }, 'Open a file'), h('button', { type: 'button', id: 'pr-save', onclick: () => saveFile(`${sketchName()}.wirebench.json`, JSON.stringify(store.project, null, 2)) }, 'Save to a file')),
+    h('div', { class: 'acts' }, h('button', { type: 'button', id: 'pr-new', onclick: () => pick(blank()) }, 'New, empty'), h('button', { type: 'button', id: 'pr-open', onclick: () => { d.close(); $('file').click(); } }, 'Open a file'), h('button', { type: 'button', id: 'pr-save', onclick: () => saveFile(`${sketchName()}.wirebench.json`, JSON.stringify(store.project, null, 2)) }, 'Save to a file')),
     h('p', { class: 'hint' }, 'Your current project is also kept in this browser.'),
-    h('h3', {}, 'Examples'),
-    h('ul', { class: 'examples' }, EXAMPLES.map((e) => h('li', {}, h('button', { type: 'button', onclick: () => { const p = structuredClone(e.project); p.board = store.project.board; refitPins(p); pick(p); } }, h('b', {}, e.name), h('span', {}, e.about))))));
+    ...examples(pick));
   d.showModal();
+}
+/** The same menu in the desktop app, where every project is a file. */
+async function openFolder() {
+  const d = $('projects'), found = await listFiles();
+  if (!found) return;
+  const again = async (what) => { if (await what) openFolder(); };
+  const pick = async (p) => { d.close(); if (await keepNew(p)) toast(`Opened “${p.name}”. It’s saved once you change something.`); };
+  const when = (t) => new Date(t).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  d.querySelector('.body').replaceChildren(
+    h('div', { class: 'acts' }, h('button', { type: 'button', id: 'pr-new', onclick: () => pick(blank()) }, 'New, empty'), h('button', { type: 'button', id: 'pr-open', onclick: () => { d.close(); $('file').click(); } }, 'Import a file'), h('button', { type: 'button', id: 'pr-folder', onclick: showFolder }, 'Show in Explorer'), h('button', { type: 'button', id: 'pr-shortcut', onclick: makeShortcut }, 'Desktop shortcut')),
+    h('h3', {}, 'Your projects'),
+    found.projects.length ? h('ul', { class: 'files' }, found.projects.map((f) => h('li', { class: f.name === disk.name ? 'now' : undefined },
+      h('button', { type: 'button', class: 'file', onclick: async () => { d.close(); if (f.name !== disk.name && await openFile(f.name)) toast(`Opened “${f.name}”.`); } }, h('b', {}, f.name), h('span', {}, f.name === disk.name ? 'Open now' : when(f.changed))),
+      h('button', { type: 'button', class: 'bare', 'aria-label': `Duplicate ${f.name}`, title: 'Duplicate', onclick: () => again(duplicateFile(f.name)) }, icon('copy')),
+      h('button', { type: 'button', class: 'bare', 'aria-label': `Delete ${f.name}`, title: 'Delete', onclick: () => again(deleteFile(f.name, blank())) }, icon('trash')))))
+      : h('p', { class: 'hint' }, 'Nothing saved yet. A project is saved by itself once you change something.'),
+    ...examples(pick));
+  if (!d.open) d.showModal();
 }
 export function changeBoard(id) {
   let moved = 0;
