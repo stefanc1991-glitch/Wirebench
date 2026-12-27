@@ -16,7 +16,8 @@ export const store = {
   /** 'program' or 'circuit'. The circuit sheet has its own selection. */
   view: 'program',
   sheet: { selected: new Set(), wire: null, result: null, missing: [] },
-  running: true,
+  /** Only Run starts the simulation. Opening a project stops it. */
+  running: false,
   controls: new Map(),
   result: null, output: null,
   past: [], future: [], lastMerge: null,
@@ -90,6 +91,7 @@ export const redo = () => travel(store.future, store.past);
 
 export function openProject(json) {
   const p = parseProject(json);
+  store.running = false;
   if (store.keeper) {
     // Each file has its own history: undo must never put one project into another one's file.
     store.project = p; store.past = []; store.future = []; store.lastMerge = null;

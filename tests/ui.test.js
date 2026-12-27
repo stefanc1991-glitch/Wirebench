@@ -33,11 +33,23 @@ test('build a lamp from scratch by dragging, then press the button', async () =>
   await drag(node('Toggle').locator('.port.out'), node('LED').locator('.port.in'));
   assert.equal((await main()).wires.length, 2);
   const led = () => page.evaluate(() => [...wirebench.sim.it.memory.values()].find((m) => m.type === 'led').show.on);
+  assert.ok(await page.locator('#bench-idle').isVisible()); assert.equal(await page.evaluate(() => wirebench.sim.it.now), 0);
+  await page.click('#play'); await page.waitForTimeout(120); assert.equal(await page.locator('#bench-idle').isVisible(), false);
   assert.equal(await led(), false);
   await page.locator('.push').hover(); await page.mouse.down(); await page.waitForTimeout(120); await page.mouse.up(); await page.waitForTimeout(80);
   assert.equal(await led(), true);
   await page.click('#tab-code');
   assert.match(await page.locator('#code').innerText(), /digitalWrite\(ledPin, toggle \? HIGH : LOW\)/);
+});
+test('the simulation runs only after Run, with a red frame, and stops for another project', async () => {
+  const time = () => page.evaluate(() => wirebench.sim.it.now), red = () => page.evaluate(() => getComputedStyle(document.querySelector('#run')).borderColor === 'rgb(238, 75, 62)');
+  await page.waitForTimeout(300); assert.equal(await time(), 0); assert.equal(await red(), false); assert.equal(await page.innerText('#play'), 'Run');
+  await page.click('#restart'); await page.waitForTimeout(150); assert.equal(await time(), 0);
+  await page.click('#play'); await page.waitForTimeout(200); assert.ok(await time() > 0); assert.equal(await red(), true);
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+  await page.click('#restart'); await page.waitForTimeout(100); const t = await time(); assert.ok(t > 0 && t < 200); assert.equal(await red(), true);
+  await example('Blink'); await page.waitForTimeout(150); assert.equal(await time(), 0); assert.equal(await red(), false);
+  await page.click('#play'); await page.waitForTimeout(100); await page.click('#play'); const s = await time(); await page.waitForTimeout(150); assert.equal(await time(), s); assert.equal(await red(), false);
 });
 test('a wire that makes no sense is refused with a reason', async () => {
   await fresh();

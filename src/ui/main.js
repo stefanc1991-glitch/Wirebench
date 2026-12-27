@@ -55,6 +55,8 @@ function renderPlay() {
   const b = $('play'), on = store.running;
   b.replaceChildren(icon(on ? 'pause' : 'play'), h('span', {}, on ? 'Pause' : 'Run'));
   b.setAttribute('aria-label', on ? 'Pause simulation' : 'Run simulation');
+  $('run').classList.toggle('running', on);
+  $('bench-idle').hidden = on || !$('bench-parts').querySelector('li');
 }
 function togglePlay() { store.running = !store.running; renderPlay(); }
 
@@ -62,7 +64,7 @@ let last = 0;
 function frame(t) {
   const dt = Math.min(100, t - last) + frame.rest; last = t;
   const steps = Math.floor(dt); frame.rest = dt - steps;
-  if (store.running && sim.it.ok) try { for (let i = 0; i < steps; i++) sim.it.step(1); } catch (e) { sim.it.ok = false; console.error(e); toast('The simulation stopped because of an error.'); }
+  if (store.running && sim.it.ok) try { for (let i = 0; i < steps; i++) sim.it.step(1); } catch (e) { sim.it.ok = false; store.running = false; renderPlay(); console.error(e); toast('The simulation stopped because of an error.'); }
   if (store.view === 'circuit') sheetLive(); else renderLive();
   benchLive();
   const s = Math.floor(sim.it.now / 1000), c = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -110,7 +112,7 @@ function start(saved) {
   for (const [id, name] of [['undo', 'undo'], ['redo', 'redo'], ['restart', 'restart'], ['fit', 'fit'], ['zoom-in', 'plus'], ['add', 'plus'], ['upload-open', 'upload'], ['save', 'save'], ['projects-open', 'menu'], ['view-program', 'nodes'], ['view-circuit', 'circuit'], ['sheet-add', 'plus'], ['sheet-in', 'plus'], ['sheet-fit', 'fit'], ['bring', 'plus']]) $(id).prepend(icon(name));
   const on = (id, f, ev = 'click') => $(id).addEventListener(ev, f);
   on('undo', undo); on('redo', redo); on('play', togglePlay);
-  on('restart', () => { restart(); store.running = true; renderPlay(); });
+  on('restart', () => { restart(); renderPlay(); });
   on('fit', fit); on('zoom-in', () => zoom(1.25)); on('zoom-out', () => zoom(0.8));
   on('add', () => openPalette()); on('empty-add', () => openPalette()); on('empty-examples', openProjects);
   on('save', save); on('upload-open', openUpload); on('projects-open', openProjects);

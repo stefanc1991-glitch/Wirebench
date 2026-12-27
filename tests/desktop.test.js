@@ -129,7 +129,7 @@ test('cut off while working: the open window goes on once the app is back', asyn
   const now = app; await page.close(); await now.done; assert.match(readFileSync(join(home, 'app/log.txt'), 'utf8'), /resumed\n.*stopped: window closed/);
 });
 test('a new project gets a file only when you save it, with program and circuit', async () => {
-  assert.ok(await page.locator('#empty').isVisible()); assert.equal(await page.locator('.node').count(), 0); assert.equal(await page.locator('#saved').isVisible(), false);
+  assert.ok(await page.locator('#empty').isVisible()); assert.equal(await page.locator('.node').count(), 0); assert.equal(await page.locator('#saved').isVisible(), false); assert.equal(await page.evaluate(() => wirebench.sim.it.now), 0);
   await page.click('#add'); await page.keyboard.type('blink'); await page.keyboard.press('Enter'); await status('Not saved yet');
   await page.click('#view-circuit'); await page.click('#sheet-add'); await page.keyboard.type('resistor'); await page.keyboard.press('Enter'); await wait(1300);
   assert.deepEqual(files(), []); assert.equal(files('projects/unsaved').length, 1);

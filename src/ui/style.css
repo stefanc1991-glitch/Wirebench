@@ -72,6 +72,7 @@ aside{background:var(--panel);overflow:auto;overscroll-behavior:contain}
 
 .bar{bottom:14px;display:flex;align-items:center;gap:2px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:4px;box-shadow:0 2px 8px #0002}
 #run{left:14px}#tools,#sheet-tools{right:14px}#run>button:first-child{border:0;min-width:92px}#tools>button:first-child,#sheet-tools>button:first-child{border:0}
+#run.running{border-color:var(--bool);box-shadow:0 0 0 2px var(--bool)}
 #clock{padding:0 12px 0 4px;color:var(--dim);font-variant-numeric:tabular-nums}
 #crumbs{left:14px;top:12px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:3px 14px 3px 4px}#crumbs button{border:0;min-height:32px;padding:0 10px}
 .problems{right:14px;top:12px;max-width:min(330px,calc(100% - 28px));background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 2px 8px #0002}
