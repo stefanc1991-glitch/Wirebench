@@ -1,6 +1,6 @@
 {
   "name": "wirebench",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "description": "Visual programming for Arduino-style boards, with live simulation in the browser",

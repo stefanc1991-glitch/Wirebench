@@ -121,8 +121,13 @@ test('display and clock modules: pins as on the module, and 3.3 V advice', () =>
     assert.deepEqual(checkCircuit(on('v33')).problems, [], t); assert.ok(says(on('v5'), /3\.3 V/), t);
   }
 });
+test('an output of the program is never tied to a supply or to another output', () => {
+  const p = sheet([['b', 'board'], ['g', 'gnd'], ['a', 'and'], ['m', 'servo']], [['b.4', 'g.1'], ['b.5', 'a.Y'], ['b.6', 'm.SIG']]), add = (props) => { p.patches.main.nodes = [createNode(p, 'mcuPin', 0, 0, { props })]; };
+  add({ pin: '4', dir: 'write' }); assert.ok(says(p, /connected straight to ground/)); add({ pin: '4', dir: 'read' }); assert.ok(!says(p, /straight to/));
+  add({ pin: '5', dir: 'write' }); assert.ok(says(p, /drives it too/)); add({ pin: '6', signal: 'analog', dir: 'write' }); assert.ok(!says(p, /drives it|straight/));
+});
 test('every program part has a place on the sheet', () => {
-  for (const [type, d] of Object.entries(NODES)) if (d.bench && d.bench !== 'serial') assert.ok(LINKS[type], type);
+  for (const [type, d] of Object.entries(NODES)) if (d.bench && d.bench !== 'serial' && type !== 'mcuPin') assert.ok(LINKS[type], type);
 });
 test('parts drawn from the program are correct on every board', () => {
   for (const e of EXAMPLES) for (const board of Object.keys(BOARDS)) {

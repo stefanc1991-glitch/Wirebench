@@ -1,9 +1,9 @@
 // The circuit sheet: place parts, connect their pins, see what belongs to the program.
 import { h, $, icon, fill } from './dom.js';
 import { store, sim, edit, changed, reveal, revealPart, setView } from './store.js';
-import { newId } from '../core/graph.js';
+import { newId, createNode } from '../core/graph.js';
 import { PART_LIST, PARTS } from '../core/parts.js';
-import { circuitOf, createPart, describePart, addFromProgram, addToProgram, nodeTypesFor, linkedNode, hardware, setNodePin, partsList, LINKS, wireRun, eraseWires, eraseParts, linkProgram, unlinkProgram, setRef } from '../core/circuit.js';
+import { circuitOf, createPart, describePart, addFromProgram, addToProgram, nodeTypesFor, linkedNode, hardware, setNodePin, programBoard, partsList, LINKS, wireRun, eraseWires, eraseParts, linkProgram, unlinkProgram, setRef } from '../core/circuit.js';
 import { blocksOf, blockAround, withContents, fitBlock, addBlockPin, removeBlockPin, groupIntoBlock, ungroupBlock } from '../core/blocks.js';
 import { BOARDS } from '../core/boards.js';
 import { NODES } from '../core/nodes.js';
@@ -17,7 +17,7 @@ const GRID = 10;
 export const snap = (v) => Math.round(v / GRID) * GRID;
 const NET_COLORS = ['var(--n1)', 'var(--n2)', 'var(--n3)', 'var(--n4)', 'var(--n5)', 'var(--n6)'];
 const RAIL_COLORS = { GND: 'var(--ink)', '3V3': 'var(--v33)', '5V': 'var(--v5)', VCC: 'var(--vcc)' };
-let vp, surface, svg, dragWire = null, lights = [], tab = 'parts', target = null;
+let vp, surface, svg, dragWire = null, lights = [], meters = [], tab = 'parts', target = null;
 
 const circuit = () => circuitOf(store.project);
 export const partById = (id) => circuit().parts.find((p) => p.id === id);
@@ -79,7 +79,7 @@ export function renderSheet() {
     const d = 'M' + paths[i].map((p) => `${p.x} ${p.y}`).join('L');
     return h('g', { class: `net${store.sheet.wire === w.id ? ' sel' : net === marked ? ' same' : ''}`, 'data-wire': w.id, 'data-net': net, style: { '--c': colors.get(net) ?? NET_COLORS[0] } }, h('path', { d, class: 'hit' }), h('path', { d, class: 'line' }));
   });
-  lights = [];
+  lights = []; meters = [];
   const corner = (id, n) => n === 2 && partById(id).type === 'junction';
   const dots = [...ends].filter(([e, n]) => n > 1 && !corner(e.split('|')[0], n)).map(([e]) => { const i = e.indexOf('|'), p = at([e.slice(0, i), e.slice(i + 1)]); return p && h('circle', { cx: p.x, cy: p.y, r: 4, class: 'joint', style: { '--c': colors.get(all.netOf(e.slice(0, i), e.slice(i + 1))?.id) ?? 'var(--ink)' } }); }).filter(Boolean);
   const frames = blocksOf(store.project).map(({ part }) => frameEl(part, live.get(part.id)));
@@ -151,6 +151,10 @@ function partEl(p, d, ends, all, problem) {
       el.append(flat ? label(q.x + 26 * dir, q.y + 5, q.name, q.d === 'l' ? 'start' : 'end', 'pinname') : h('text', { transform: `translate(${q.x + 5} ${q.y + (q.d === 'u' ? 26 : -26)}) rotate(-90)`, 'text-anchor': q.d === 'u' ? 'end' : 'start', class: 'pinname' }, q.name));
       if (q.no && flat) el.append(label(q.x + 10 * dir, q.y - 3, q.no, 'middle', 'no'));
     }
+    if (p.type === 'board' && q.gpio) { // what an MCU pin node reads or writes, beside the real pin
+      const n = store.result.flat.nodes.find((x) => x.type === 'mcuPin' && x.props.pin === q.gpio);
+      if (n) { const t = label(q.x - 6 * dir, q.y - 6, '', q.d === 'l' ? 'end' : 'start', 'live'); el.append(t); meters.push({ t, key: n.key }); }
+    }
     el.append(pinEl(p, q, ends, all));
   }
   if (p.type === 'led' && p.node) lights.push({ el: turned.querySelector('.lamp'), key: linkedNode(store.result.flat, p)?.key, last: null });
@@ -160,6 +164,7 @@ function partEl(p, d, ends, all, problem) {
 const nameOfShort = (p, d) => p.label || (p.type === 'custom' || p.type === 'sensor' ? p.props.value : d.box ? d.title.replace(/ \((?!HC|DHT|I²C|WS).*\)$/, '') : '');
 
 export function sheetLive() {
+  for (const m of meters) { const s = sim.it.now ? sim.it.memory.get(m.key)?.show?.text ?? '' : ''; if (m.t.textContent !== s) m.t.textContent = s; }
   for (const l of lights) { const s = sim.it.memory.get(l.key)?.show, v = !s ? 0 : s.level === undefined ? +s.on : Math.sqrt(s.level); if (v !== l.last) l.el.style.fillOpacity = l.last = v; }
 }
 
@@ -363,11 +368,20 @@ export function bringParts(only = null) {
 }
 /** From a program node to its part, adding it when it isn't there yet. */
 export function toCircuit(key) {
+  if (store.result.flat.byKey.get(key)?.type === 'mcuPin') {
+    if (!programBoard(store.project)) edit((project) => {
+      const other = circuit().parts.find((p) => p.type === 'mcu' && p.props.model === project.board);
+      if (other) return linkProgram(project, other.id);
+      const right = Math.max(-300, ...circuit().parts.map((p) => info(p).bounds[2]));
+      circuit().parts.push(createPart(project, 'board', circuit().parts.length ? snap(right) + 300 : 0, 0));
+    });
+    return revealPart(programBoard(store.project).id);
+  }
   const part = circuit().parts.find((p) => linkedNode(store.result.flat, p)?.key === key);
   if (part) return revealPart(part.id);
   setView('circuit'); bringParts(key);
 }
-export const hasPlace = (type) => Object.hasOwn(LINKS, type);
+export const hasPlace = (type) => type === 'mcuPin' || Object.hasOwn(LINKS, type);
 export const isDrawn = (key) => circuit().parts.some((p) => linkedNode(store.result.flat, p)?.key === key);
 
 let clip = null;
@@ -449,7 +463,7 @@ export function renderSheetInspector() {
 
   const inside = d.block ? withContents(store.project, [id]).size - 1 : 0;
   if (d.block) fields.push(portsEditor(part));
-  const pins = d.pins.filter((q) => !q.inner).map((q) => { const g = all.netOf(id, q.id), to = endsOf(g, id, q.id); return h('tr', {}, h('td', {}, q.name), h('td', {}, to.length ? to.slice(0, 4).join(', ') + (to.length > 4 ? ` and ${to.length - 4} more` : '') : '–')); });
+  const pins = d.pins.filter((q) => !q.inner).map((q) => { const g = all.netOf(id, q.id), to = endsOf(g, id, q.id); return h('tr', {}, h('td', {}, q.name), h('td', {}, to.length ? to.slice(0, 4).join(', ') + (to.length > 4 ? ` and ${to.length - 4} more` : '') : '–'), part.type === 'board' && h('td', {}, q.gpio && pinButton(q))); });
   const others = circuit().parts.filter((p) => p.id !== id && info(p).pins.length), pinName = (q) => (q.inner ? `${q.name} (inside)` : q.name);
   const mine = h('select', { id: 'wire-from', 'aria-label': 'Pin of this part' }, d.pins.map((q) => h('option', { value: q.id }, pinName(q)))), theirs = h('select', { id: 'wire-to', 'aria-label': 'Pin to connect it to' }, others.map((p) => h('optgroup', { label: `${p.ref ?? ''} ${nameOf(p)}`.trim() }, info(p).pins.map((q) => h('option', { value: `${p.id}|${q.id}` }, `${p.ref ?? info(p).title} ${q.name === '1' && info(p).plain ? '' : pinName(q)}`)))));
   const issues = s.result.problems.filter((x) => x.part === id);
@@ -463,6 +477,20 @@ export function renderSheetInspector() {
     pins.length > 0 && h('details', { open: pins.length < 9 }, h('summary', {}, d.block ? 'Connections' : 'Pins'), h('table', {}, h('tbody', {}, pins)), others.length > 0 && h('div', { class: 'join' }, mine, h('span', {}, 'to'), theirs, btn('Connect', () => joinPins([id, mine.value], (([a, ...b]) => [a, b.join('|')])(theirs.value.split('|'))), 'wire-add'))),
   );
   if (focus) box.querySelector(`[data-fid="${CSS.escape(focus)}"]`)?.focus();
+}
+/** From a pin of the board to its node in the program. */
+function pinButton(q) {
+  const node = store.result.flat.nodes.find((n) => n.type === 'mcuPin' && n.props.pin === q.gpio);
+  return h('button', { type: 'button', class: 'plain', 'data-gpio': q.gpio, onclick: () => {
+    if (node) return reveal(node.key);
+    let made;
+    edit((project) => {
+      const { nodes } = project.patches[project.main], use = store.result.pins.get(q.gpio)?.use;
+      made = createNode(project, 'mcuPin', 60, Math.max(60, ...nodes.map((n) => n.y + 200)), { props: { pin: q.gpio, signal: use === 'pwm' || use === 'analog' ? 'analog' : 'digital' } });
+      nodes.push(made);
+    });
+    reveal(made.id);
+  } }, node ? 'Show node' : 'Add node');
 }
 /** The pins of a block: name them, choose input or output, add and remove. */
 function portsEditor(part) {

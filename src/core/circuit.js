@@ -259,6 +259,15 @@ export function checkCircuit(project, flat = flatten(project)) {
     }
     if (gpios.length && !g.rails.length) for (const { part } of g.pins) if (part.type === 'motor') say('error', part, 'A motor draws too much current for a board pin. Use a motor driver or a MOSFET.');
   }
+  // An output that is tied to a supply, or to another output, can damage the pin.
+  const mcu = parts.find((p) => p.type === 'board');
+  if (mcu) for (const n of flat.nodes) for (const q of n.def.props ?? []) {
+    const pin = q.kind === 'pin' && all.info.get(mcu.id).pins.find((x) => x.gpio === n.props[q.id]);
+    if (!pin || !['out', 'pwm'].includes(capFor(n.type, q, n, project.board))) continue;
+    const g = all.netOf(mcu.id, pin.id), rival = g.pins.find((x) => x.pin.k === 'out'), name = [...n.trail, n.label || n.def.title].join(' › ');
+    if (g.rails.length) say('error', mcu, `Pin ${pin.name} is an output of “${name}”, but it is connected straight to ${{ GND: 'ground', '3V3': '3.3 V', '5V': '5 V' }[g.rails[0]] ?? g.rails[0]}.`);
+    else if (rival) say('error', mcu, `Pin ${pin.name} is an output of “${name}”, but ${called(rival.part)} drives it too. Set the pin to read, or change the wire.`);
+  }
   // A pin of a block passes a connection on, but is nothing to be connected to by itself.
   const loose = (g) => !g.rails.length && g.pins.filter((p) => !p.info.block).length < 2;
   for (const p of parts) {

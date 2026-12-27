@@ -3,7 +3,7 @@ import { disk, openUnsaved, dropUnsaved, listFiles, openFile, keepNew, duplicate
 import { h, $, icon, fill } from './dom.js';
 import { store, patch, here, nodeById, look, edit, changed, goInto, goTo, openProject, reveal } from './store.js';
 import { isCustom, flatten, capFor, refitPins, emptyProject, newId, createNode, uses, CATEGORIES } from '../core/library.js';
-import { BOARDS, pinCan } from '../core/boards.js';
+import { BOARDS, pinCan, capName } from '../core/boards.js';
 import { parseFormula } from '../core/expr.js';
 import { TYPES, whyNot } from '../core/types.js';
 import { EXAMPLES } from '../core/examples.js';
@@ -97,14 +97,15 @@ export function renderInspector() {
   if (own) fields.push(row('Name', h('input', { type: 'text', id: 'type-name', 'data-fid': 'type-name', value: own.name, onchange: (e) => edit((p) => { p.patches[own.id].name = e.target.value.trim() || 'My node'; }) }), 'type-name'));
   if (!info.def?.note) fields.push(row(own ? 'Label of this copy' : 'Label', h('input', { type: 'text', id: 'f-label', 'data-fid': 'label', value: node.label ?? '', placeholder: info.title, onchange: (e) => edit(() => { const v = e.target.value.trim(); if (v) nodeById(id).label = v; else delete nodeById(id).label; }) }), 'f-label'));
   for (const p of info.props) {
+    if (p.when && !p.when(node)) continue;
     if (node.type === 'in' && p.id === 'def' && !['number'].includes(node.props.type)) continue;
     const fid = 'f-' + p.id.replace(/\W/g, '-'), v = node.props[p.id] ?? p.v, a = { id: fid, 'data-fid': fid };
     let input;
     if (p.kind === 'pin') {
       const type = p.owner?.type ?? node.type, cap = capFor(type, p, p.owner ?? node, store.project.board), board = BOARDS[store.project.board];
       const used = new Map(store.result.flat.nodes.flatMap((n) => n.key === here().key + id || n.key.startsWith(here().key + id + '/') ? [] : [...(n.def.props ?? []).filter((q) => q.kind === 'pin').map((q) => [n.props[q.id], n.label || n.def.title]), ...(n.def.i2c ? board.i2c.map((x) => [x, n.label || n.def.title]) : [])]));
-      const opts = board.pins.filter((x) => pinCan(x, cap));
-      input = h('select', { ...a, onchange: (e) => setProp(p.id, e.target.value) }, !opts.some((o) => o.id === v) && h('option', { value: v ?? '', selected: true }, v ? `${v} (not usable here)` : 'Choose a pin'), opts.map((o) => h('option', { value: o.id, selected: o.id === v }, o.name + (used.has(o.id) ? ` (used by ${used.get(o.id)})` : o.note ? ` (${o.note})` : ''))));
+      const able = (x) => pinCan(x, cap) || (cap === 'analog' && node.type === 'mcuPin' && store.result.pins.get(x.id)?.use === 'pwm'), opts = board.pins.filter(able), cant = board.pins.filter((x) => !able(x));
+      input = h('select', { ...a, onchange: (e) => setProp(p.id, e.target.value) }, !opts.some((o) => o.id === v) && h('option', { value: v ?? '', selected: true }, v ? `${board.pins.find((x) => x.id === v)?.name ?? v} (can’t ${capName(cap)})` : 'Choose a pin'), opts.map((o) => h('option', { value: o.id, selected: o.id === v }, o.name + (used.has(o.id) ? ` (used by ${used.get(o.id)})` : o.note ? ` (${o.note})` : ''))), cant.length > 0 && h('optgroup', { label: `Can’t ${capName(cap)}` }, cant.map((o) => h('option', { disabled: true }, o.name))));
     } else if (p.kind === 'choice') input = h('select', { ...a, onchange: (e) => setProp(p.id, e.target.value) }, p.options.map(([x, l]) => h('option', { value: x, selected: x === v }, l)));
     else if (p.kind === 'bool') input = h('input', { ...a, type: 'checkbox', class: 'switch', checked: !!v, onchange: (e) => setProp(p.id, e.target.checked) });
     else if (p.kind === 'long') input = h('textarea', { ...a, rows: 3, value: v, oninput: (e) => setProp(p.id, e.target.value, 'note' + id) });
@@ -136,7 +137,7 @@ export function renderInspector() {
     h('p', {}, info.desc),
     ...issues.map((p) => h('p', { class: p.level }, p.msg)),
     ...fields, inputs.length > 0 && h('h3', {}, 'Inputs'), ...inputs,
-    h('div', { class: 'acts' }, own && h('button', { type: 'button', onclick: () => goInto(node) }, 'Look inside'), hasPlace(node.type) && store.result.flat.byKey.has(here().key + id) && h('button', { type: 'button', id: 'to-circuit', onclick: () => toCircuit(here().key + id) }, isDrawn(here().key + id) ? 'Show in circuit' : 'Add to circuit'), h('button', { type: 'button', onclick: actions.duplicate }, 'Duplicate'), !own && !info.def?.note && !info.def?.terminal && h('button', { type: 'button', onclick: actions.group }, 'Make into my own node'), h('button', { type: 'button', onclick: actions.remove }, 'Delete')),
+    h('div', { class: 'acts' }, own && h('button', { type: 'button', onclick: () => goInto(node) }, 'Look inside'), hasPlace(node.type) && store.result.flat.byKey.has(here().key + id) && h('button', { type: 'button', id: 'to-circuit', onclick: () => toCircuit(here().key + id) }, node.type === 'mcuPin' ? 'Show the board in the circuit' : isDrawn(here().key + id) ? 'Show in circuit' : 'Add to circuit'), h('button', { type: 'button', onclick: actions.duplicate }, 'Duplicate'), !own && !info.def?.note && !info.def?.terminal && h('button', { type: 'button', onclick: actions.group }, 'Make into my own node'), h('button', { type: 'button', onclick: actions.remove }, 'Delete')),
   );
   if (focus) box.querySelector(`[data-fid="${CSS.escape(focus)}"]`)?.focus();
 }

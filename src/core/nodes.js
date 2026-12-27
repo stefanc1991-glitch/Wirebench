@@ -4,6 +4,7 @@
 // step(i, s, p, env) -> outputs    i: inputs, s: this node's memory, p: settings, env: { now, control, show, random, adc }
 // cpp(c)                           c: see codegen.js
 import { f32, toText } from './types.js';
+import { voltsOf } from './boards.js';
 import { parseFormula, functionNames, safeDiv } from './expr.js';
 
 const num = (id, label, v = 0) => ({ id, label, t: 'number', v });
@@ -27,7 +28,7 @@ const out = (title, desc, keywords) => ({
   title, cat: 'Outputs', desc, keywords,
   in: [bool('on', 'On')], out: [], props: [pin('out'), choice('active', 'Turns on when the pin is', 'high', [['high', 'High'], ['low', 'Low (many C3 boards)']])],
   bench: 'led',
-  step(i, s, p, env) { env.show({ on: i.on }); return {}; },
+  step(i, s, p, env) { env.show({ on: i.on }); env.drive(p.pin, i.on === (p.active !== 'low') ? 1 : 0); return {}; },
   cpp(c) {
     const P = c.pin('pin'), low = c.p.active === 'low';
     c.setup(`pinMode(${P}, OUTPUT);`);
@@ -36,7 +37,54 @@ const out = (title, desc, keywords) => ({
   },
 });
 
+/** The two voltages of an MCU pin's analog range, in order and within what the board can do. */
+export const pinRange = (p, volts) => [Math.min(p.lo, p.hi), Math.max(p.lo, p.hi)].map((v) => clamp(v, 0, volts));
+export const pinReads = (n) => n.type === 'mcuPin' && n.props.dir === 'read';
+/** What a node does with its pin: 'digital', 'analog' (reads), 'pwm' (writes) or 'signal' (pulses that mean nothing one by one). */
+export const pinUse = (n) => (n.type === 'mcuPin' ? (n.props.signal === 'digital' ? 'digital' : n.props.dir === 'read' ? 'analog' : 'pwm') : { button: 'digital', digitalIn: 'digital', led: 'digital', relay: 'digital', analogIn: 'analog', dimmer: 'pwm' }[n.type] ?? 'signal');
+const analogPin = (n) => n.props.signal === 'analog';
+
 export const NODES = {
+  // ---------------------------------------------------------------- Microcontroller
+  mcuPin: {
+    title: 'MCU pin', cat: 'Microcontroller', keywords: 'microcontroller gpio raw read write input output digital analog pwm adc high low voltage hardware esp32 arduino monitor',
+    desc: 'One pin of your microcontroller, live. Digital is high or low. Analog is a voltage between two limits. Read a pin that another node uses and you see what it does.',
+    in: (n) => (n.props.dir !== 'write' ? [] : analogPin(n) ? [num('volts', 'Voltage (V)')] : [bool('high', 'High')]),
+    out: (n) => (analogPin(n) ? [num('raw', 'Raw value'), num('v', 'Voltage (V)'), ...(n.props.dir === 'read' ? [num('part', 'Within range (0 to 1)')] : [])] : [num('raw', 'Raw value (0 or 1)'), bool('isHigh', 'High')]),
+    props: [
+      choice('signal', 'Signal', 'digital', [['digital', 'Digital (high or low)'], ['analog', 'Analog (a voltage)']]), choice('dir', 'Direction', 'read', [['read', 'Read (input)'], ['write', 'Write (output)']]), pin('in'),
+      { id: 'pull', label: 'Pull-up resistor', kind: 'bool', v: false, when: (n) => !analogPin(n) && n.props.dir === 'read' },
+      { id: 'lo', label: 'Lowest voltage', kind: 'number', v: 0, when: analogPin }, { id: 'hi', label: 'Highest voltage', kind: 'number', v: 3.3, when: analogPin },
+    ],
+    create: (n, board) => { n.props.hi ??= voltsOf(board); }, bench: 'pin',
+    sub: (n) => `${analogPin(n) ? 'Analog' : 'Digital'}, ${n.props.dir === 'read' ? 'read' : 'write'}`,
+    warn: (n, board) => { const v = voltsOf(board), { lo, hi } = n.props; return !analogPin(n) || (lo >= 0 && hi <= v && lo < hi) ? null : lo >= hi ? 'The lowest voltage has to be below the highest.' : `The pins of this board work between 0 and ${v} V.`; },
+    step(i, s, p, env) {
+      const V = f32(env.volts), [lo, hi] = pinRange(p, env.volts).map(f32), digital = p.signal === 'digital';
+      if (p.dir === 'write') env.drive(p.pin, digital ? +i.high : Math.trunc(f32(f32(f32((Number.isNaN(i.volts) ? lo : clamp(i.volts, lo, hi)) / V) * 255) + 0.5)));
+      const { raw, max } = env.read(p.pin);
+      if (digital) { env.show({ raw, text: raw ? 'HIGH' : 'LOW' }); return { raw, isHigh: raw > 0 }; }
+      const v = f32(raw * f32(V / max)), span = f32(hi - lo);
+      env.show({ raw, text: `${toText(v)} V` });
+      return { raw, v, part: span > 0 ? clamp(f32(f32(v - lo) / span), 0, 1) : 0 };
+    },
+    cpp(c) {
+      const V = voltsOf(c.board), [lo, hi] = pinRange(c.p, V), num = (v) => c.lit(v, 'number'), digital = c.p.signal === 'digital', P = c.pin('pin'), duty = c.duty('pin');
+      const mine = !c.shared('pin'); // another node has set this pin up already, and this one only looks
+      const raw = duty ?? (digital ? `digitalRead(${P})` : `analogRead(${P})`), max = duty ? 255 : c.board.adc;
+      if (c.p.dir === 'write') {
+        c.setup(`pinMode(${P}, OUTPUT);`);
+        if (digital) c.loop(`digitalWrite(${P}, ${c.i.high} ? HIGH : LOW);`);
+        else c.loop(`${duty} = (int)(fminf(fmaxf(${c.i.volts}, ${num(lo)}), ${num(hi)}) / ${num(V)} * 255.0f + 0.5f);`, `analogWrite(${P}, ${duty});`);
+      } else if (digital && mine) c.setup(`pinMode(${P}, ${c.pulled('pin') ? 'INPUT_PULLUP' : 'INPUT'});`);
+      c.out('raw', raw);
+      if (digital) return c.out('isHigh', `${c.o('raw')} > 0`);
+      c.out('v', `${c.o('raw')} * (${num(V)} / ${num(max)})`);
+      const span = f32(f32(hi) - f32(lo));
+      if (c.p.dir === 'read') c.out('part', span > 0 ? `constrain((${c.o('v')} - ${num(lo)}) / ${num(span)}, 0.0f, 1.0f)` : '0');
+    },
+  },
+
   // ---------------------------------------------------------------- Inputs
   button: {
     title: 'Button', cat: 'Inputs', keywords: 'push press key touch',
@@ -118,8 +166,13 @@ export const NODES = {
     title: 'Dimmable LED', cat: 'Outputs', keywords: 'pwm brightness fade analog write light motor speed',
     desc: 'Sets the brightness of an LED, or the speed of a motor through a driver. 0 is off, 1 is full.',
     in: [num('level', 'Level (0 to 1)', 0)], out: [], props: [pin('pwm')], bench: 'led',
-    step(i, s, p, env) { env.show({ on: i.level > 0, level: clamp(i.level, 0, 1) }); return {}; },
-    cpp(c) { const P = c.pin('pin'); c.setup(`pinMode(${P}, OUTPUT);`); c.loop(`analogWrite(${P}, (int)(constrain(${c.i.level}, 0.0f, 1.0f) * 255 + 0.5f));`); },
+    step(i, s, p, env) { env.show({ on: i.level > 0, level: clamp(i.level, 0, 1) }); env.drive(p.pin, Math.trunc(f32(f32(clamp(i.level, 0, 1) * 255) + 0.5)) || 0); return {}; },
+    cpp(c) {
+      const P = c.pin('pin'), duty = c.duty('pin'), value = `(int)(constrain(${c.i.level}, 0.0f, 1.0f) * 255 + 0.5f)`;
+      c.setup(`pinMode(${P}, OUTPUT);`);
+      if (duty) c.loop(`${duty} = ${value};`);
+      c.loop(`analogWrite(${P}, ${duty ?? value});`);
+    },
   },
   servo: {
     title: 'Servo', cat: 'Outputs', keywords: 'motor angle arm',
@@ -362,4 +415,4 @@ export const NODES = {
 
 function balanced(s) { let d = 0; for (const ch of s) { if (ch === '(') d++; if (ch === ')' && --d < 0) return false; } return d === 0; }
 
-export const CATEGORIES = ['Inputs', 'Outputs', 'Logic', 'Time', 'Math', 'Memory', 'Values', 'Tools', 'Custom node'];
+export const CATEGORIES = ['Microcontroller', 'Inputs', 'Outputs', 'Logic', 'Time', 'Math', 'Memory', 'Values', 'Tools', 'Custom node'];

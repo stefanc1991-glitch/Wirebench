@@ -1,5 +1,5 @@
 // Projects, patches and what they mean once every custom node has been opened up ("flattened").
-import { NODES } from './nodes.js';
+import { NODES, pinReads, pinUse } from './nodes.js';
 import { BOARDS, pinsFor, pinCan, capName } from './boards.js';
 import { TYPES, whyNot } from './types.js';
 import { parseCircuit } from './circuit.js';
@@ -49,6 +49,7 @@ function innerPins(project, patch, path = '', seen = new Set()) {
 export function createNode(project, type, x, y, extra = {}) {
   const node = { id: newId(), type, x, y, props: {}, values: {}, ...extra };
   if (!isCustom(type)) {
+    NODES[type].create?.(node, BOARDS[project.board]);
     for (const p of NODES[type].props ?? []) if (node.props[p.id] === undefined) node.props[p.id] = p.kind === 'pin' ? freePin(project, type, p, node) : p.v;
   } else {
     // A second copy of a custom node can't share pins with the first, so it gets free ones.
@@ -61,6 +62,7 @@ export function createNode(project, type, x, y, extra = {}) {
 export function capFor(type, prop, node, board) {
   if (NODES[type]?.pinAny && NODES[type].pinAny === BOARDS[board].family) return 'out';
   if (type === 'digitalIn' && node?.props.active === 'low') return 'pull';
+  if (type === 'mcuPin' && node) { const { signal, dir, pull } = node.props; return signal === 'analog' ? (dir === 'write' ? 'pwm' : 'analog') : dir === 'write' ? 'out' : pull ? 'pull' : 'in'; }
   return prop.cap;
 }
 
@@ -96,9 +98,18 @@ export function refitPins(project) {
     } else for (const p of NODES[n.type]?.props ?? []) if (p.kind === 'pin') jobs.push([n, p, n.type, n]);
   }
   const fits = ([, p, type, owner], id) => { const pin = BOARDS[project.board].pins.find((q) => q.id === id); return pin && !(i2c.includes(id)) && pinCan(pin, capFor(type, p, owner, project.board)); };
-  const bad = jobs.filter((j) => { const ok = fits(j, j[0].props[j[1].id]); if (ok) taken.push(j[0].props[j[1].id]); return !ok; });
+  // An MCU pin node that looks at another node's pin keeps looking at that pin.
+  const looks = (j) => pinReads({ type: j[2], props: { ...j[3].props } }), old = new Map(jobs.map((j) => [j, j[0].props[j[1].id]])), went = new Map();
+  const others = new Set(jobs.filter((j) => !looks(j)).map((j) => old.get(j))), follows = (j) => looks(j) && others.has(old.get(j));
+  const bad = jobs.filter((j) => { if (follows(j)) return false; const ok = fits(j, j[0].props[j[1].id]); if (ok) taken.push(j[0].props[j[1].id]); return !ok; });
   for (const [n] of bad) for (const j of bad) if (j[0] === n) n.props[j[1].id] = '';
-  for (const [n, p, type, owner] of bad) { n.props[p.id] = freePin(project, type, p, owner, taken); taken.push(n.props[p.id]); moved++; }
+  bad.sort((a, b) => looks(a) - looks(b));
+  for (const j of bad) {
+    const [n, p, type, owner] = j;
+    if (looks(j) && went.has(old.get(j))) { n.props[p.id] = went.get(old.get(j)); continue; }
+    n.props[p.id] = freePin(project, type, p, owner, taken); taken.push(n.props[p.id]); went.set(old.get(j), n.props[p.id]); moved++;
+  }
+  for (const j of jobs) if (looks(j) && !bad.includes(j) && went.has(old.get(j))) j[0].props[j[1].id] = went.get(old.get(j));
   return moved;
 }
 
@@ -205,16 +216,27 @@ export function check(project) {
     for (const p of n.def.props ?? []) if (p.kind === 'pin') {
       const id = n.props[p.id], pin = board.pins.find((q) => q.id === id), cap = capFor(n.type, p, n, project.board);
       if (!pin) list.push({ level: 'error', key: n.key, msg: id ? `${board.name} has no usable pin ${id}.` : 'Choose a pin.' });
-      else if (!pinCan(pin, cap)) list.push({ level: 'error', key: n.key, msg: `Pin ${pin.name} can’t ${capName(cap)}.` });
+      else if (!pinCan(pin, cap) && !(pinReads(n) && flat.nodes.some((x) => !pinReads(x) && (x.def.props ?? []).some((q) => q.kind === 'pin' && x.props[q.id] === id)))) list.push({ level: 'error', key: n.key, msg: `Pin ${pin.name} can’t ${capName(cap)}.` });
       if (pin) use(id, n);
     }
     if (n.def.i2c) for (const id of board.i2c) if (!(users.get(id) ?? []).some((u) => u.def.i2c)) use(id, n);
     const w = n.def.warn?.(n, board);
     if (w) list.push({ level: 'warn', key: n.key, msg: w });
   }
-  for (const [pin, who] of users) if (who.length > 1) for (const n of who) {
-    const other = who.find((x) => x !== n);
-    list.push({ level: 'error', key: n.key, msg: `Pin ${pin} is also used by “${nameOf(other)}”${other.def.i2c ? ' (I²C)' : ''}.` });
+  const pins = new Map();
+  for (const [pin, who] of users) {
+    const readers = who.filter(pinReads), owners = who.filter((n) => !pinReads(n)), first = owners[0] ?? readers[0];
+    pins.set(pin, { owner: owners[0] ?? null, first, readers, pulled: readers.some((n) => n.props.pull), use: pinUse(first) });
+    if (owners.length > 1) for (const n of owners) {
+      const other = owners.find((x) => x !== n);
+      list.push({ level: 'error', key: n.key, msg: `Pin ${pin} is also used by “${nameOf(other)}”${other.def.i2c ? ' (I²C)' : ''}.` });
+    }
+    // Any number of nodes may look at a pin, as long as they look at the same kind of signal.
+    for (const n of readers) {
+      const use = pinUse(first), analog = n.props.signal === 'analog';
+      if (use === 'signal') list.push({ level: 'error', key: n.key, msg: `Pin ${pin} carries fast pulses for “${nameOf(first)}”. Those can’t be read this way.` });
+      else if ((use !== 'digital') !== analog) list.push({ level: 'error', key: n.key, msg: `“${nameOf(first)}” uses pin ${pin} as ${analog ? 'a digital' : 'an analog'} pin. Set Signal to ${analog ? 'Digital' : 'Analog'}.` });
+    }
   }
   const has = (t) => flat.nodes.some((n) => n.type === t);
   if (board.family === 'avr') {
@@ -226,7 +248,7 @@ export function check(project) {
   }
   const tones = flat.nodes.filter((n) => n.type === 'buzzer');
   if (board.family === 'avr' && tones.length > 1) list.push({ level: 'warn', key: tones[1].key, msg: 'This board can only play one buzzer at a time.' });
-  return { flat, sorted: run.sorted, problems: list, ok: !list.some((p) => p.level === 'error') };
+  return { flat, pins, sorted: run.sorted, problems: list, ok: !list.some((p) => p.level === 'error') };
 }
 
 /** Read a saved file. Throws with a message that can be shown as is. */

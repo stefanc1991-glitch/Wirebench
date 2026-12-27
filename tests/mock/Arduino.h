@@ -20,15 +20,16 @@ inline unsigned long millis() { return T; }
 inline unsigned long micros() { return T * 1000; }
 inline void delay(int) {}
 inline void delayMicroseconds(int) {}
-inline void pinMode(int, int) {}
-inline void digitalWrite(int, int) {}
+inline int written[100]; // 1 + what an output was set to; 0 for an input
+inline void pinMode(int pin, int mode) { written[pin] = mode == OUTPUT ? 1 : 0; }
+inline void digitalWrite(int pin, int v) { written[pin] = 1 + v; }
 inline void analogWrite(int, int) {}
 inline void tone(int, int) {}
 inline void noTone(int) {}
 inline void randomSeed(unsigned long) {}
 // The same made-up world as world() in host.test.js.
 inline int level(int pin) { return (T / (31 + pin * 17)) % 2; }
-inline int digitalRead(int pin) { return level(pin); }
+inline int digitalRead(int pin) { return written[pin] ? written[pin] - 1 : level(pin); }
 inline int analogRead(int pin) { return pin == A0 && ADC == 1023 ? 0 : (T * (3 + pin)) % (ADC + 1); }
 inline unsigned long pulseIn(int pin, int, unsigned long) { return ((T / 7 + pin) % 199 + 2) * 58; }
 extern uint32_t seed;

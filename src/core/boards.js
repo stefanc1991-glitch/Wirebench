@@ -39,11 +39,14 @@ export const BOARDS = {
   },
 };
 
+/** The voltage of a pin that is high. */
+export const voltsOf = (board) => (board.family === 'avr' ? 5 : 3.3);
+
 const CAPS = {
   in: [(p) => p.digitalIn !== false, 'read on/off signals'],
   pull: [(p) => p.pull, 'read a button without an extra resistor'],
   out: [(p) => p.out, 'be an output'],
-  pwm: [(p) => p.pwm, 'dim (PWM)'],
+  pwm: [(p) => p.pwm, 'give an analog output (PWM)'],
   analog: [(p) => p.analog, 'read analog values'],
 };
 export const pinCan = (pin, cap) => CAPS[cap][0](pin);

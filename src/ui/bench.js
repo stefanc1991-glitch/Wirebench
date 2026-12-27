@@ -44,8 +44,18 @@ const WIDGETS = {
     const count = Math.min(n.props.count, 60), dots = Array.from({ length: count }, () => h('i'));
     return { wide: true, el: h('div', { class: 'strip' }, dots), show: (s) => dots.forEach((d, i) => { const on = s && i < s.lit && s.level > 0; d.style.background = on ? `hsl(${s.hue} 100% ${45 + 15 * s.level}%)` : ''; d.style.boxShadow = on ? `0 0 ${6 + 10 * s.level}px hsl(${s.hue} 100% 55%)` : ''; }) };
   },
+  pin: (n) => {
+    const t = h('span', { class: 'read' }), show = (s) => { t.textContent = s?.text ?? '–'; };
+    if (!yours(n)) return { el: t, show };
+    const { adc, family } = BOARDS[store.project.board], volts = family === 'avr' ? 5 : 3.3, now = store.controls.get(n.key);
+    if (n.props.signal === 'analog') return { wide: true, el: range('bench-' + n.key.replace(/\W/g, '-'), name(n), Math.round((now ?? adc / 2) / adc * volts * 100) / 100, { min: 0, max: volts, step: 0.01, unit: 'V' }, (v) => set(n.key, Math.round((v / volts) * adc))) };
+    return { el: h('div', { class: 'servo' }, t, h('input', { type: 'checkbox', class: 'switch big', 'aria-label': `${name(n)}: high`, checked: (now ?? +!!n.props.pull) > 0, onchange: (e) => set(n.key, +e.target.checked) })), show };
+  },
   lcd: () => { const el = h('pre', { class: 'lcd', 'aria-label': 'LCD' }); return { wide: true, el, show: (s) => { const t = [0, 1].map((i) => (s?.lines?.[i] ?? '').slice(0, 16).padEnd(16)).join('\n'); if (el.textContent !== t) el.textContent = t; } }; },
 };
+const pinOf = (n) => store.result.pins.get(n.props.pin);
+/** A pin that nothing else in the program uses gets its value from you. */
+const yours = (n) => n.type === 'mcuPin' && n.props.dir === 'read' && !pinOf(n)?.owner && pinOf(n)?.first.key === n.key;
 const name = (n) => [...n.trail, n.label || n.def.title].join(' › ');
 
 function tone(s) {
@@ -67,7 +77,7 @@ export function renderBench() {
       const pins = n.def.i2c ? BOARDS[store.project.board].i2c.map(pinName).join(' and ') : (n.def.props ?? []).filter((p) => p.kind === 'pin').map((p) => pinName(n.props[p.id])).join(' and ');
       return h('li', { class: w.wide ? 'wide' : '' }, h('button', { class: 'name', type: 'button', title: 'Show on the board', onclick: () => reveal(n.key) }, h('b', {}, name(n)), h('small', {}, pins)), w.el);
     };
-    const inputs = parts.filter((p) => p.n.def.cat === 'Inputs'), outputs = parts.filter((p) => p.n.def.cat !== 'Inputs');
+    const moves = (p) => p.n.def.cat === 'Inputs' || yours(p.n), inputs = parts.filter(moves), outputs = parts.filter((p) => !moves(p));
     const hasBuzzer = nodes.some((n) => n.type === 'buzzer');
     $('bench-parts').replaceChildren(...[
       inputs.length && h('section', {}, h('h3', {}, 'Things to move'), h('ul', {}, inputs.map(card))),

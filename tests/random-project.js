@@ -1,6 +1,6 @@
 // Makes random but valid projects, for tests.
 import { NODES } from '../src/core/nodes.js';
-import { emptyProject, createNode, describe, tidy, check } from '../src/core/graph.js';
+import { emptyProject, createNode, describe, tidy, check, freePin } from '../src/core/graph.js';
 import { whyNot } from '../src/core/types.js';
 
 export function rng(seed) { let s = seed >>> 0; return () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 2 ** 32; }
@@ -24,6 +24,7 @@ export function randomProject(seed, size = 18, board = 'mega') {
       if (p.kind === 'text') node.props[p.id] = pick(['', 'x "q" \\ y', 'ok', '°C']);
       if (p.kind === 'formula') node.props[p.id] = pick(FORMULAS);
     }
+    if (type === 'mcuPin') { node.props.pin = ''; node.props.pin = freePin(project, type, NODES.mcuPin.props.find((p) => p.id === 'pin'), node); }
     nodes.push(node);
     for (const p of describe(project, node).in) {
       if (p.t === 'number' && r() < 0.6) node.values[p.id] = Math.round((r() * 12 - 2) * 100) / 100;

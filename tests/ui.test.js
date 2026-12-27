@@ -265,6 +265,15 @@ test('circuit blocks: make one from chosen parts, and take it apart', async () =
   if (process.env.SHOT2) await page.screenshot({ path: process.env.SHOT2 });
   await page.click('#ungroup'); await page.waitForTimeout(60); assert.ok(!(await sheet()).parts.some((p) => p.type === 'block' || p.in)); assert.deepEqual(await issues(), before);
 });
+test('MCU pin: from the circuit to the program, live values, and only pins that can do the job', async () => {
+  await fresh(); await openCircuit(); await libDrop('ESP32-S3 DevKit', 600, 400); await page.click('#sheet-inspector summary'); await page.click('[data-gpio="21"]'); await page.waitForTimeout(80);
+  const n = async () => (await main()).nodes[0]; assert.equal((await n()).props.pin, '21'); assert.match(await page.innerText('#inspector h2'), /MCU pin/); assert.ok(!await page.locator('#f-lo').count());
+  await page.selectOption('#f-signal', 'analog'); await page.waitForTimeout(60); assert.match(await page.innerText('#inspector'), /Pin 21 can’t read analog values/); assert.ok(await page.locator('#f-lo').isVisible());
+  assert.equal(await page.locator('#f-pin optgroup option', { hasText: /^21$/ }).getAttribute('disabled'), ''); await page.selectOption('#f-pin', '7'); await page.waitForTimeout(60); assert.ok(!/can’t read analog values\./.test(await page.innerText('#inspector')));
+  await page.fill('#bench-parts input[type=range]', '2.2'); await page.click('#play'); await page.waitForTimeout(250); assert.match(await page.innerText('#bench-parts'), /2.2 V/);
+  if (process.env.SHOT4) await page.screenshot({ path: process.env.SHOT4 });
+  await page.click('#to-circuit'); await page.waitForTimeout(150); assert.equal(await page.textContent('.live:not(:empty)'), '2.2 V'); if (process.env.SHOT5) await page.screenshot({ path: process.env.SHOT5 });
+});
 test('labels: input points at the pin, output away from it', async () => {
   await fresh(); await openCircuit(); await page.click('#sheet-add'); await page.keyboard.type('resistor'); await page.keyboard.press('Enter'); await page.waitForTimeout(60);
   assert.ok(!await page.locator('#label-dir').isVisible()); await page.keyboard.press('l'); assert.ok(await page.locator('#label-dir').isVisible()); assert.equal(await page.getAttribute('#label-in', 'aria-pressed'), 'true');

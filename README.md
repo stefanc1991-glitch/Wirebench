@@ -23,9 +23,11 @@ The **Circuit** view shows how the real parts are connected. `src/core/parts.js`
 
 - Ground, 3.3 V, 5 V and VCC symbols are joined by name, and so are labels. The first three also reach the board's own pins; VCC is a supply of your own.
 - Boards are modules like any other. One of them at most runs the program (type `board`); others are type `mcu`. `linkProgram()` swaps them, and the program's board setting goes along.
+- `src/core/blocks.js` holds circuit blocks: a part of type `block` with `w`, `h` and `pins`. A part knows its block by `in`, which `settleBlocks()` keeps equal to what lies in the box. A pin has an outer end (`p1`) and an inner end (`p1i`) that `nets()` joins, so the checks look straight through a block.
+- The MCU pin node (`mcuPin`) reads or writes one pin, digital or analog. Any number of them may read a pin that another node uses; `check()` returns who uses which pin in `pins`.
 - `LINKS` says which part stands for which program node. `recipe()` holds the standard wiring drawn for each.
 - Designators (IC1, R1) get the lowest free number from `freeRef()`; `setRef()` changes one and refuses doubles. Chips and boards use IC. Projects from before keep the U they were saved with.
-- `src/ui/tools.js` is the floating toolbox: select, wire, eraser, ground, supplies and labels. A corner in a wire is a junction with two wires, drawn without a dot.
+- `src/ui/tools.js` is the floating toolbox: select, wire, eraser, block, ground, supplies and labels (input or output). A corner in a wire is a junction with two wires, drawn without a dot.
 - The checks look for well-known mistakes (shorts, 5 V on a 3.3 V pin, an LED without a resistor). They don't simulate voltages or currents.
 
 ## The Windows app

@@ -52,6 +52,23 @@ test('S3 and C3 never offer flash or USB pins', () => {
   assert.ok(!has('esp32c3', [11, 12, 13, 14, 15, 16, 17, 18, 19]));
   assert.ok(!pinCan(BOARDS.esp32c3.pins.find((p) => p.id === '6'), 'analog'));
 });
+test('MCU pin: digital and analog, read and write, each only on pins that can', () => {
+  const ask = (props, board) => { const p = project([['a', 'mcuPin', props]], [], board), r = check(p); return r.problems.map((x) => x.msg).join(); }, ports = (props) => { const d = describe(emptyProject(), { type: 'mcuPin', props }); return [d.in, d.out].map((l) => l.map((x) => x.id).join()); };
+  assert.deepEqual(ports({ signal: 'digital', dir: 'read' }), ['', 'raw,isHigh']); assert.deepEqual(ports({ signal: 'digital', dir: 'write' }), ['high', 'raw,isHigh']);
+  assert.deepEqual(ports({ signal: 'analog', dir: 'read' }), ['', 'raw,v,part']); assert.deepEqual(ports({ signal: 'analog', dir: 'write' }), ['volts', 'raw,v']);
+  assert.match(ask({ signal: 'analog', dir: 'read', pin: '21' }), /can’t read analog/); assert.equal(ask({ signal: 'analog', dir: 'read', pin: '7' }), ''); assert.equal(ask({ signal: 'analog', dir: 'write', pin: '21' }), '');
+  assert.match(ask({ signal: 'digital', dir: 'write', pin: '34' }, 'esp32'), /can’t be an output/); assert.equal(ask({ signal: 'digital', dir: 'read', pin: '34' }, 'esp32'), ''); assert.match(ask({ signal: 'digital', dir: 'read', pull: true, pin: '34' }, 'esp32'), /resistor/);
+  assert.match(ask({ signal: 'analog', dir: 'write', pin: '7' }, 'uno'), /analog output/);
+  assert.match(ask({ signal: 'analog', dir: 'read', pin: '7', hi: 5 }), /between 0 and 3.3 V/); assert.match(ask({ signal: 'analog', dir: 'read', pin: '7', lo: 2, hi: 1 }), /below the highest/); assert.equal(createNode(project([], [], 'uno'), 'mcuPin', 0, 0).props.hi, 5);
+});
+test('MCU pin: looks at a pin that another node uses, and keeps doing so on another board', () => {
+  const both = (type, more, signal) => project([['a', type, { pin: '7', ...more }], ['m', 'mcuPin', { pin: '7', signal, dir: 'read' }]], []);
+  assert.ok(check(both('led', {}, 'digital')).ok); assert.match(check(both('led', {}, 'analog')).problems[0].msg, /digital pin. Set Signal to Digital/); assert.match(check(both('dimmer', {}, 'digital')).problems[0].msg, /Set Signal to Analog/); assert.match(check(both('servo', {}, 'digital')).problems[0].msg, /fast pulses/);
+  assert.match(check(both('mcuPin', { signal: 'digital', dir: 'write' }, 'digital')).problems.map((x) => x.msg).join(), /^$/); assert.match(check(project([['a', 'led', { pin: '7' }], ['m', 'mcuPin', { pin: '7', dir: 'write' }]], [])).problems[0].msg, /also used by/);
+  const p = both('dimmer', {}, 'analog'); assert.ok(check(p).ok); p.patches.main.nodes[0].values.level = 0.5; assert.deepEqual(run(p, 3).memory.get('m').out.raw, 128);
+  for (const [type, signal] of [['led', 'digital'], ['dimmer', 'analog'], ['analogIn', 'analog']]) for (const board of Object.keys(BOARDS)) { const q = both(type, {}, signal); q.board = board; refitPins(q); const [a, m] = q.patches.main.nodes; assert.equal(a.props.pin, m.props.pin, `${type} ${board}`); assert.ok(check(q).ok, `${type} ${board}`); }
+  const w = project([['m', 'mcuPin', { pin: '7', signal: 'analog', dir: 'write', lo: 1, hi: 2 }, { volts: 3 }]], []); assert.ok(Math.abs(run(w, 2).memory.get('m').out.v - 2) < 0.01); assert.match(generate(w).code, /analogWrite\(/);
+});
 test('loops need memory', () => {
   assert.ok(!check(project([['a', 'add'], ['b', 'add']], [['a.y', 'b.a'], ['b.y', 'a.a']])).ok);
   const p = project([['e', 'every', {}, { t: 0.01 }], ['m', 'memory'], ['a', 'add', {}, { b: 2 }]], [['m.y', 'a.a'], ['a.y', 'm.x'], ['e.p', 'm.go']]);

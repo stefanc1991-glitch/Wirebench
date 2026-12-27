@@ -134,6 +134,10 @@ export function generate(project) {
     helpers.push(name);
   };
 
+  // An analog output that is also read: the program remembers what it wrote, because the pin itself only shows pulses.
+  const duties = new Map();
+  for (const [pin, u] of result.pins) if (u.use === 'pwm' && (u.readers.length || u.owner?.type === 'mcuPin')) duties.set(pin, unique(`pin${pin}Duty`));
+
   // Name every output first, so a loop can refer to a node that comes later.
   const names = new Map();
   for (const n of result.sorted) {
@@ -162,6 +166,7 @@ export function generate(project) {
       } else input[p.id] = convertCpp(names.get(f.key)[f.port], f.t, p.t, helper);
     }
     if (n.stays) for (const p of n.out) mine.g.push(`${TYPES[p.t].cpp} ${outs[p.id]} = ${p.t === 'text' ? '""' : p.t === 'number' ? '0' : 'false'};`);
+    for (const p of n.def.props ?? []) if (p.kind === 'pin' && duties.has(n.props[p.id]) && result.pins.get(n.props[p.id]).owner === n) mine.g.push(`int ${duties.get(n.props[p.id])} = 0;`);
     n.def.cpp({
       i: input, p: n.props, board, helper, q: quote,
       lit: literal,
@@ -172,6 +177,7 @@ export function generate(project) {
       object: (suffix, make) => { const v = unique(n.base + suffix); mine.g.push(make(v)); return v; },
       temp: (suffix) => unique(n.base + suffix),
       pin: (id) => { const v = unique(n.base + (id === 'pin' ? 'Pin' : cap(id) + 'Pin')); mine.g.unshift(`const uint8_t ${v} = ${n.props[id]};`); return v; },
+      duty: (id) => duties.get(n.props[id]), pulled: (id) => result.pins.get(n.props[id]).pulled, shared: (id) => { const { owner } = result.pins.get(n.props[id]); return !!owner && owner !== n; },
       include: (h, lib) => includes.set(h, lib),
       setup: (...x) => mine.s.push(...x), loop: (...x) => mine.l.push(...x),
       serial: () => { serial = true; },

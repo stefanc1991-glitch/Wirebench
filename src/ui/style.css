@@ -143,6 +143,7 @@ background-color:var(--paper);background-image:linear-gradient(light-dark(#e6e9e
 .corner .solid,.corner .pin .end{opacity:0}.corner:is(:hover,.sel,:focus-visible) .solid{opacity:1}
 #wire-drag circle{fill:var(--pick);stroke:none}
 #label-dir{position:absolute;left:calc(100% + 6px);bottom:0;width:84px;padding:4px;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 2px 8px #0002}#label-dir.left{left:auto;right:calc(100% + 6px)}#label-dir[hidden]{display:none}#label-dir button{min-height:42px}#toolbox #label-dir span{display:block}
+#sheet-svg .live{font-size:12px;font-weight:700;fill:var(--pick)}.inspector td:nth-child(3){width:86px;text-align:right}.inspector td button.plain{min-height:26px;padding:0 6px;font-size:13px;white-space:nowrap}
 /* A circuit block is a box under the parts. */
 .block .frame{fill:light-dark(#2f6db51a,#7db4ff1c);stroke:light-dark(#2f6db5,#7db4ff);stroke-width:2}.block:focus-visible .frame{stroke:var(--pick)}.block.sel .frame{stroke:var(--pick);stroke-width:3}.block.over .frame{stroke-width:4;fill:light-dark(#2f6db530,#7db4ff33)}
 .ports :is(.arrow,text){pointer-events:none}.ports .slide{fill:transparent;stroke:none;cursor:ns-resize}.ports .slide:hover+.arrow{stroke:var(--pick);fill:var(--pick)}#sheet:not([data-tool=select]) .slide{display:none}
