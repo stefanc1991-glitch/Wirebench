@@ -67,6 +67,15 @@ test('mistakes that break things are caught', () => {
   assert.ok(says(sheet([['m', 'motor'], ['b', 'board']], [['m.1', 'b.5']]), /too much current/));
   assert.ok(says(sheet([['t', 'timer'], ['g', 'gnd']], [['t.GND', 'g.1']]), /VCC isn’t connected/));
 });
+test('display and clock modules: pins as on the module, and 3.3 V advice', () => {
+  const names = (t) => PARTS[t].pins.map((p) => p.name).join(' ');
+  assert.equal(names('ips154'), 'GND VCC SCL SDA RES DC CS BLK'); assert.equal(names('rtc'), '32K SQW SCL SDA VCC GND');
+  assert.equal(names('oled91'), 'GND VCC SCL SDA'); assert.equal(names('oled96'), 'GND VCC SCL SDA');
+  for (const t of ['ips154', 'oled91', 'oled96', 'rtc']) {
+    const on = (rail, board) => sheet([['m', t], ['v', rail], ['g', 'gnd'], ['b', 'board']], [['m.VCC', 'v.1'], ['m.GND', 'g.1'], ['m.SDA', 'b.8'], ['m.SCL', 'b.9']], board);
+    assert.deepEqual(checkCircuit(on('v33')).problems, [], t); assert.ok(says(on('v5'), /3\.3 V/), t);
+  }
+});
 test('every program part has a place on the sheet', () => {
   for (const [type, d] of Object.entries(NODES)) if (d.bench && d.bench !== 'serial') assert.ok(LINKS[type], type);
 });

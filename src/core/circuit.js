@@ -212,6 +212,7 @@ export function setNodePin(project, key, prop, pin) {
 }
 
 /** Problems on the sheet. A fix is { label, key, prop, pin }: change the program to match the wiring. */
+const I2C_PARTS = ['lcd', 'oled', 'oled91', 'oled96', 'rtc'];
 export function checkCircuit(project, flat = flatten(project)) {
   const { parts } = circuitOf(project), all = nets(project), out = [], board = BOARDS[project.board], low = board.family !== 'avr';
   const say = (level, part, msg, fix) => out.push({ level, part: part.id, msg, fix });
@@ -229,9 +230,9 @@ export function checkCircuit(project, flat = flatten(project)) {
     const drivers = g.pins.filter((p) => p.pin.k === 'out');
     if (drivers.length > 1) say('error', drivers[1].part, `Two outputs are connected to each other: ${called(drivers[0].part)} and ${called(drivers[1].part)}.`);
     if (low && gpios.length) for (const { part, pin } of g.pins) {
-      const i2c5 = part.type === 'lcd' && ['SDA', 'SCL'].includes(pin.id) && all.netOf(part.id, 'VCC')?.rails.includes('5V');
+      const i2c5 = pin.id === 'SDA' && I2C_PARTS.includes(part.type) && all.netOf(part.id, 'VCC')?.rails.includes('5V');
       if (pin.k === '5v' && !g.pins.some((p) => p.part.type === 'resistor')) say('error', part, `${pin.name} gives 5 V, too much for pin ${gpios[0].pin.name}. Put a 1 kΩ resistor in between, and 2 kΩ from the board pin to ground.`);
-      if (i2c5 && pin.id === 'SDA') say('warn', part, 'On 5 V, most of these displays pull SDA and SCL up to 5 V. A level shifter keeps your board’s 3.3 V pins safe.');
+      if (i2c5) say('warn', part, part.type === 'lcd' ? 'On 5 V, most of these displays pull SDA and SCL up to 5 V. A level shifter keeps your board’s 3.3 V pins safe.' : 'On 5 V, this module may pull SDA and SCL up to 5 V, too much for this board’s pins. It works on 3.3 V too, so connect VCC to 3.3 V.');
     }
     if (gpios.length && !g.rails.length) for (const { part } of g.pins) if (part.type === 'motor') say('error', part, 'A motor draws too much current for a board pin. Use a motor driver or a MOSFET.');
   }
@@ -242,6 +243,7 @@ export function checkCircuit(project, flat = flatten(project)) {
       if (feeds(a) && feeds(k) && ![a, k].some((g) => !g.rails.length && g.pins.some((x) => x.part.type === 'resistor'))) say('error', p, 'This LED has no resistor. Put about 220 Ω in line with it.');
       if (a.rails.includes('GND') || k.rails.some((r) => SUPPLY.includes(r))) say('warn', p, 'This LED looks reversed: current flows from A to K.');
     }
+    if (p.type === 'ips154' && all.netOf(p.id, 'VCC').rails.includes('5V')) say('error', p, 'This display is made for 3.3 V. Connect VCC to 3.3 V, not to 5 V.');
     if (p.type === 'mcu' && wired.has(p.id)) {
       if (!d.pins.some((q) => q.k === 'gnd' && (all.netOf(p.id, q.id).pins.length > 1 || all.netOf(p.id, q.id).rails.length))) say('warn', p, 'Connect GND too. Boards that share signals need the same ground.');
     } else if (d.box && p.type !== 'board' && wired.has(p.id)) {
