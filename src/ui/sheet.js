@@ -211,11 +211,11 @@ function dragParts(e, id) {
     if (vp.fingers() > 1) return;
     const b = vp.toLocal(m.clientX, m.clientY), dx = b.x - a.x, dy = b.y - a.y;
     if (!moved && Math.hypot(dx, dy) * vp.view.z < 4) return;
-    moved = true;
+    moved = dragging = true;
     for (const s of start) { const p = partById(s.id); if (p) { p.x = snap(s.x + dx); p.y = snap(s.y + dy); } }
     if (!waiting) { waiting = true; requestAnimationFrame(() => { waiting = false; if (!done) { target = blockAround(store.project, held, others)?.id ?? null; renderSheet(); } }); }
   }, () => {
-    done = true; target = null;
+    done = true; target = null; dragging = false;
     if (!moved) { if (!many && store.sheet.selected.size > 1) selectParts([id]); return; }
     keepDrag(before);
   });
@@ -421,11 +421,32 @@ export const sheetActions = {
     if (!store.sheet.selected.size) return;
     edit((project) => { store.sheet.selected = new Set([groupIntoBlock(project, store.sheet.selected).id]); store.sheet.wire = null; });
   },
-  rotate() { if (onlyBlocks()) return toast('A circuit block can’t be turned.'); each((p) => { if (p.type === 'tag') p.flip = !p.flip; else p.rot = ((p.rot ?? 0) + 1) % 4; }); },
-  mirror() { if (onlyBlocks()) return toast('A circuit block can’t be mirrored.'); each((p) => { p.flip = !p.flip; if (p.rot % 2) p.rot = (p.rot + 2) % 4; }); }, // left and right swap, however it is turned
 };
-const onlyBlocks = () => store.sheet.selected.size > 0 && [...store.sheet.selected].every((id) => partById(id).type === 'block');
-const each = (f) => { if (store.sheet.selected.size) edit(() => circuit().parts.filter((p) => store.sheet.selected.has(p.id) && p.type !== 'block').forEach(f)); };
+
+let dragging = false, pivot = null;
+/** Turns parts a quarter, 'cw' or 'ccw', or mirrors them left to right. Several parts go round their middle, as one drawing. */
+export function turnParts(ids, how) {
+  const parts = circuit().parts.filter((p) => ids.has(p.id)), can = parts.filter((p) => p.type !== 'block');
+  if (!can.length) return parts.length ? toast('A circuit block can’t be turned. The parts in it can.') : undefined;
+  // In a block, or together with one, every part turns on its own spot, so that nothing ends up outside its block.
+  const together = can.length > 1 && !dragging && can.length === parts.length && !can.some((p) => p.in);
+  const places = () => JSON.stringify(can.map((p) => [p.id, p.x, p.y])), middle = (k) => { const all = can.map((p) => p[k]); return snap((Math.min(...all) + Math.max(...all)) / 2); };
+  // Four quarters have to end where they began, so the middle stays put while you go on turning.
+  if (together && pivot?.places !== places()) pivot = { x: middle('x'), y: middle('y') };
+  const turn = () => {
+    for (const p of can) {
+      const quarter = how === 'cw' ? 1 : -1;
+      if (how === 'mirror') { p.flip = !p.flip; if (p.rot % 2) p.rot = (p.rot + 2) % 4; } // left and right swap, however it is turned
+      else if (p.type !== 'tag') p.rot = ((p.rot ?? 0) + quarter + 4) % 4;
+      else if (!together) p.flip = !p.flip; // a label stays readable
+      if (!together) continue;
+      const dx = p.x - pivot.x, dy = p.y - pivot.y;
+      if (how === 'mirror') p.x = pivot.x - dx; else { p.x = pivot.x - quarter * dy; p.y = pivot.y + quarter * dx; }
+    }
+  };
+  if (dragging) { turn(); renderSheet(); } else edit(turn); // a drag becomes one undo step when it ends
+  if (together) pivot.places = places();
+}
 
 // ------------------------------------------------------------------ the panel on the right
 export function renderSheetInspector() {
@@ -438,7 +459,7 @@ export function renderSheetInspector() {
     return box.replaceChildren(h('header', {}, h('h2', {}, g.name || 'Wire')), h('p', {}, 'This wire connects:'), h('ul', { class: 'ends' }, endsOf(g).map((x) => h('li', {}, x))), h('div', { class: 'acts' }, btn('Remove wire', sheetActions.remove)));
   }
   if (!s.selected.size) return;
-  if (s.selected.size > 1) return box.replaceChildren(h('header', {}, h('h2', {}, `${s.selected.size} parts selected`)), h('div', { class: 'acts' }, btn('Make a circuit block', sheetActions.group, 'make-block'), btn('Turn', sheetActions.rotate), btn('Duplicate', sheetActions.duplicate), btn('Delete', sheetActions.remove)));
+  if (s.selected.size > 1) return box.replaceChildren(h('header', {}, h('h2', {}, `${s.selected.size} parts selected`)), h('div', { class: 'acts' }, btn('Make a circuit block', sheetActions.group, 'make-block'), btn('Rotate', () => turnParts(s.selected, 'cw')), btn('Mirror', () => turnParts(s.selected, 'mirror')), btn('Duplicate', sheetActions.duplicate), btn('Delete', sheetActions.remove)));
 
   const part = partById([...s.selected][0]), d = info(part), id = part.id, node = linkedNode(store.result.flat, part);
   const set = (f) => edit(() => f(partById(id)));
@@ -474,7 +495,7 @@ export function renderSheetInspector() {
     ...issues.map((x) => h('div', { class: 'issue ' + x.level }, x.msg, x.fix && btn(x.fix.label, () => edit((project) => setNodePin(project, x.fix.key, x.fix.prop, x.fix.pin)), 'fix'))),
     part.type === 'mcu' && h('div', { class: 'acts' }, h('button', { type: 'button', class: 'main', id: 'link-program', onclick: () => linkBoard(id) }, 'Link the program to this board')),
     ...fields,
-    h('div', { class: 'acts' }, node && btn('Show in program', () => reveal(node.key), 'to-program'), part.type === 'board' && btn('Unlink the program', () => edit(unlinkProgram), 'unlink-program'), d.block && inside > 0 && btn('Fit to its parts', () => edit((project) => fitBlock(project, id)), 'fit-block'), d.block && btn('Ungroup', () => edit((project) => ungroupBlock(project, id)), 'ungroup'), part.type !== 'junction' && !d.block && btn('Turn', sheetActions.rotate), !d.plain && !d.block && part.type !== 'board' && btn('Mirror', sheetActions.mirror), part.type !== 'board' && btn('Duplicate', sheetActions.duplicate), btn(inside > 0 ? `Delete with ${inside} part${inside > 1 ? 's' : ''}` : 'Delete', sheetActions.remove)),
+    h('div', { class: 'acts' }, node && btn('Show in program', () => reveal(node.key), 'to-program'), part.type === 'board' && btn('Unlink the program', () => edit(unlinkProgram), 'unlink-program'), d.block && inside > 0 && btn('Fit to its parts', () => edit((project) => fitBlock(project, id)), 'fit-block'), d.block && btn('Ungroup', () => edit((project) => ungroupBlock(project, id)), 'ungroup'), part.type !== 'junction' && !d.block && btn('Rotate', () => turnParts(new Set([id]), 'cw'), 'turn'), !d.plain && !d.block && part.type !== 'board' && btn('Mirror', () => turnParts(new Set([id]), 'mirror')), part.type !== 'board' && btn('Duplicate', sheetActions.duplicate), btn(inside > 0 ? `Delete with ${inside} part${inside > 1 ? 's' : ''}` : 'Delete', sheetActions.remove)),
     pins.length > 0 && h('details', { open: pins.length < 9 }, h('summary', {}, d.block ? 'Connections' : 'Pins'), h('table', {}, h('tbody', {}, pins)), others.length > 0 && h('div', { class: 'join' }, mine, h('span', {}, 'to'), theirs, btn('Connect', () => joinPins([id, mine.value], (([a, ...b]) => [a, b.join('|')])(theirs.value.split('|'))), 'wire-add'))),
   );
   if (focus) box.querySelector(`[data-fid="${CSS.escape(focus)}"]`)?.focus();

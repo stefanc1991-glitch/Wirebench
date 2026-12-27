@@ -4,13 +4,17 @@ import { store, edit } from './store.js';
 import { circuitOf, createPart, describePart, wireRun, eraseWires, eraseParts, wayOut } from '../core/circuit.js';
 import { track } from './viewport.js';
 import { toast } from './toast.js';
-import { addWire, partById, pinNear, placeBlock, selectParts, snap, splitWire } from './sheet.js';
+import { addWire, partById, pinNear, placeBlock, selectParts, snap, splitWire, turnParts } from './sheet.js';
 
 const TOOLS = [
   { id: 'select', title: 'Select', key: 's' },
   { id: 'wire', title: 'Wire', key: 'w', hint: 'Click a pin, then a pin or wire to connect it to. Click empty paper on the way for a corner. Esc stops.' },
   { id: 'erase', title: 'Eraser', key: 'e', hint: 'Click a part or a wire, or sweep over several. Ctrl+Z brings them back.' },
   { id: 'block', title: 'Block', key: 'b', hint: 'Drag a box, or click to place one. Then put parts in it: they move along with it.' },
+  // These turn what is selected. With nothing selected they are tools: every part you click turns.
+  { id: 'ccw', title: 'Rotate left', key: 'shift+r', turns: true, hint: 'Click a part to turn it a quarter to the left.' },
+  { id: 'cw', title: 'Rotate right', key: 'r', turns: true, hint: 'Click a part to turn it a quarter to the right.' },
+  { id: 'mirror', title: 'Mirror', key: 'm', turns: true, hint: 'Click a part to swap its left and right side.' },
   { id: 'gnd', title: 'Ground', key: 'g', stamp: true, hint: 'Click a pin to connect it to ground.' },
   { id: 'v33', title: '3.3 V', key: '3', stamp: true, hint: 'Click a pin to connect it to 3.3 V.' },
   { id: 'v5', title: '5 V', key: '5', stamp: true, hint: 'Click a pin to connect it to 5 V.' },
@@ -25,7 +29,9 @@ const local = (e) => vp.toLocal(e.clientX, e.clientY);
 
 export function initTools(viewport) {
   vp = viewport; surface = $('sheet');
-  $('toolbox').append(...TOOLS.map((t) => h('button', { type: 'button', id: 'tool-' + t.id, 'data-tool': t.id, 'aria-pressed': 'false', 'aria-keyshortcuts': t.key, title: `${t.title} (${t.key.toUpperCase()})`, onclick: () => useTool(t.id) }, icon('tool-' + t.id), h('span', {}, t.title), h('kbd', { 'aria-hidden': 'true' }, t.key.toUpperCase()))));
+  const button = (t, bare) => h('button', { type: 'button', id: 'tool-' + t.id, 'data-tool': t.id, 'aria-label': bare && t.title, 'aria-pressed': 'false', 'aria-keyshortcuts': t.key, title: `${t.title} (${t.key === 'shift+r' ? 'Shift+R' : t.key.toUpperCase()})`, onclick: () => pick(t) }, icon('tool-' + t.id), !bare && [h('span', {}, t.title), h('kbd', { 'aria-hidden': 'true' }, t.key.toUpperCase())]);
+  const [left, right] = TOOLS.filter((t) => ['ccw', 'cw'].includes(t.id));
+  $('toolbox').append(...TOOLS.flatMap((t) => (t === right ? [] : [t === left ? h('div', { class: 'turns', role: 'group', 'aria-label': 'Rotate' }, button(left, true), button(right, true), h('span', { 'aria-hidden': 'true' }, 'Rotate'), h('kbd', { 'aria-hidden': 'true' }, 'R')) : button(t)])));
   // Next to the box while the Label tool is on: what kind of label comes next.
   $('toolbox').append(h('div', { id: 'label-dir', role: 'group', 'aria-label': 'Kind of label', hidden: true }, [['in', 'Input', 'M3 12l6-6h12v12H9z'], ['out', 'Output', 'M21 12l-6-6H3v12h12z']].map(([dir, title, d]) => h('button', { type: 'button', id: 'label-' + dir, 'aria-pressed': String(dir === labelDir), onclick: () => { labelDir = dir; for (const b of $('label-dir').children) b.setAttribute('aria-pressed', String(b.id === 'label-' + dir)); } }, h('svg', { viewBox: '0 0 24 24', class: 'icon', 'aria-hidden': 'true' }, h('path', { d })), h('span', {}, title)))));
   $('toolbox-grip').addEventListener('pointerdown', moveBox);
@@ -35,6 +41,7 @@ export function initTools(viewport) {
   surface.addEventListener('contextmenu', (e) => { if (tool !== 'select' && !e.target.closest('.hud, .palette')) { e.preventDefault(); if (!stopWire()) useTool('select'); } });
   useTool('select');
 }
+const pick = (t) => (t.turns && store.sheet.selected.size ? turnParts(store.sheet.selected, t.id) : useTool(t.id));
 export function useTool(id) {
   stopWire(); light([]);
   tool = id; surface.dataset.tool = id;
@@ -45,11 +52,11 @@ export function useTool(id) {
   if (hint && !told.has(id)) { told.add(id); toast(hint); }
 }
 /** Tool keys, Esc and Backspace. True when the key did something here. */
-export function toolKey(key) {
+export function toolKey(key, shift) {
   if (key === 'escape') { if (stopWire()) return true; if (tool === 'select') return false; useTool('select'); return true; }
   if (key === 'backspace' && draft) { if (draft.corners.length) draft.corners.pop(); else stopWire(); drawDraft(); return true; }
-  const t = TOOLS.find((x) => x.key === key);
-  if (t) useTool(t.id);
+  const t = TOOLS.find((x) => x.key === (shift && key === 'r' ? 'shift+r' : key));
+  if (t) pick(t);
   return !!t;
 }
 /** Ctrl+Z while drawing takes back the last corner. */
@@ -62,7 +69,11 @@ export function toolDown(e) {
   if (tool === 'wire') pressWire(e);
   else if (tool === 'erase') sweep(e);
   else if (tool === 'block') drawBlock(e);
-  else { const at = target(e); if (at) { e.preventDefault(); stamp(at); } else vp.pan(e, () => stamp({ ...local(e), empty: true })); }
+  else if (turning()) {
+    const id = turnable(e);
+    if (!id) return vp.pan(e, () => toast('Click a part to turn it.')), true;
+    e.preventDefault(); turnParts(new Set([id]), tool);
+  } else { const at = target(e); if (at) { e.preventDefault(); stamp(at); } else vp.pan(e, () => stamp({ ...local(e), empty: true })); }
   return true;
 }
 /** After a redraw the marks and the half-drawn wire have to come back. */
@@ -85,6 +96,12 @@ function target(e) {
   const wire = over.closest('.net'), at = local(e);
   return wire && { wire: wire.dataset.wire, x: at.x, y: at.y, el: wire };
 }
+const turning = () => TOOLS.find((t) => t.id === tool).turns;
+/** The part under the pointer, also when you point at one of its pins. */
+function turnable(e) {
+  const over = document.elementFromPoint(e.clientX, e.clientY), part = surface.contains(over) && !over.closest('.hud, .palette') && over.closest('.part:not(.block,.ports,.dot)');
+  return part ? part.dataset.id : null;
+}
 /** What the eraser would take away. Dots where wires meet go by themselves once their wires are gone. */
 function victim(x, y) {
   for (const el of document.elementsFromPoint(x, y)) {
@@ -97,7 +114,7 @@ function victim(x, y) {
   }
   return null;
 }
-const elementsOf = (v) => (!v ? [] : v.part ? [$('sheet-svg').querySelector(`.part[data-id="${v.part}"]`)] : [...wireRun(store.project, v.wire).wires].map((id) => $('sheet-svg').querySelector(`.net[data-wire="${id}"]`))).filter(Boolean);
+const elementsOf = (v) => (!v?.part && !v?.wire ? [] : v.part ? [$('sheet-svg').querySelector(`.part[data-id="${v.part}"]`)] : [...wireRun(store.project, v.wire).wires].map((id) => $('sheet-svg').querySelector(`.net[data-wire="${id}"]`))).filter(Boolean);
 function light(els) {
   for (const el of aim) el.classList.remove('aim');
   aim = els; for (const el of aim) el.classList.add('aim');
@@ -105,6 +122,7 @@ function light(els) {
 function hover(e) {
   if (tool === 'select' || tool === 'block' || sweeping) return;
   if (tool === 'erase') return light(elementsOf(victim(e.clientX, e.clientY)));
+  if (turning()) return light(elementsOf({ part: turnable(e) }));
   const t = target(e); light(t?.el ? [t.el] : []);
   drawDraft();
 }

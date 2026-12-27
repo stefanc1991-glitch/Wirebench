@@ -97,13 +97,11 @@ function keys(e) {
   if (mod && k === 'x') { if (act.copy()) act.remove(); return; }
   if (mod && k === 'v') return act.paste();
   if (mod) return;
-  if (sheet && !document.querySelector('.palette') && toolKey(k)) return e.preventDefault();
+  if (sheet && !document.querySelector('.palette') && toolKey(k, e.shiftKey)) return e.preventDefault();
   if (e.key === 'Delete' || e.key === 'Backspace') return run(act.remove);
   if (e.key === 'Escape') { closePalette(); if (sheet) return selectParts([]); if (store.selected.size || store.selectedWire) select([]); else if (store.trail.length > 1) goTo(store.trail.length - 2); return; }
   if (k === 'n' || k === '/') return run(() => (sheet ? openParts() : openPalette()));
   if (k === 'f') return run(sheet ? fitSheet : fit);
-  if (sheet && k === 'r') return run(act.rotate);
-  if (sheet && k === 'm') return run(act.mirror);
   const arrow = { ArrowLeft: [-10, 0], ArrowRight: [10, 0], ArrowUp: [0, -10], ArrowDown: [0, 10] }[e.key];
   if (arrow && (sheet ? store.sheet.selected.size : store.selected.size) && (e.target === document.body || $(sheet ? 'sheet' : 'board').contains(e.target))) return run(() => act.nudge(...arrow));
   if (e.key === ' ' && !e.target.closest('button, input, summary')) run(togglePlay);

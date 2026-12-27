@@ -27,7 +27,7 @@ The **Circuit** view shows how the real parts are connected. `src/core/parts.js`
 - The MCU pin node (`mcuPin`) reads or writes one pin, digital or analog. Any number of them may read a pin that another node uses; `check()` returns who uses which pin in `pins`.
 - `LINKS` says which part stands for which program node. `recipe()` holds the standard wiring drawn for each.
 - Designators (IC1, R1) get the lowest free number from `freeRef()`; `setRef()` changes one and refuses doubles. Chips and boards use IC. Projects from before keep the U they were saved with.
-- `src/ui/tools.js` is the floating toolbox: select, wire, eraser, block, ground, supplies and labels (input or output). A corner in a wire is a junction with two wires, drawn without a dot.
+- `src/ui/tools.js` is the floating toolbox: select, wire, eraser, block, rotate, mirror, ground, supplies and labels (input or output). A corner in a wire is a junction with two wires, drawn without a dot.
 - The checks look for well-known mistakes (shorts, 5 V on a 3.3 V pin, an LED without a resistor). They don't simulate voltages or currents.
 
 ## The Windows app

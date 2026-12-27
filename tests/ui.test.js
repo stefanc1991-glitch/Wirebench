@@ -365,8 +365,8 @@ test('toolbox: ground, supply and name tags land beside the pin and are connecte
 });
 test('toolbox: every tool has the key that is shown on it', async () => {
   await fresh(); await openCircuit();
-  assert.deepEqual(await page.$$eval('#toolbox > button', (b) => b.map((x) => [x.querySelector('span').textContent, x.querySelector('kbd').textContent])), [['Select', 'S'], ['Wire', 'W'], ['Eraser', 'E'], ['Block', 'B'], ['Ground', 'G'], ['3.3 V', '3'], ['5 V', '5'], ['VCC', 'V'], ['Label', 'L']]);
-  for (const [key, id] of Object.entries({ w: 'wire', e: 'erase', b: 'block', g: 'gnd', 3: 'v33', 5: 'v5', v: 'vcc', l: 'tag', s: 'select' })) { await page.keyboard.press(key); assert.equal(await page.getAttribute('#tool-' + id, 'aria-pressed'), 'true', key); assert.equal(await page.locator('#toolbox > [aria-pressed=true]').count(), 1); }
+  assert.deepEqual(await page.$$eval('#toolbox > button, #toolbox > .turns', (b) => b.map((x) => [x.querySelector('span').textContent, x.querySelector('kbd').textContent])), [['Select', 'S'], ['Wire', 'W'], ['Eraser', 'E'], ['Block', 'B'], ['Rotate', 'R'], ['Mirror', 'M'], ['Ground', 'G'], ['3.3 V', '3'], ['5 V', '5'], ['VCC', 'V'], ['Label', 'L']]);
+  for (const [key, id] of Object.entries({ w: 'wire', e: 'erase', b: 'block', r: 'cw', 'Shift+R': 'ccw', m: 'mirror', g: 'gnd', 3: 'v33', 5: 'v5', v: 'vcc', l: 'tag', s: 'select' })) { await page.keyboard.press(key); assert.equal(await page.getAttribute('#tool-' + id, 'aria-pressed'), 'true', key); assert.equal(await page.locator('#toolbox [data-tool][aria-pressed=true]').count(), 1); }
 });
 test('toolbox: can be moved, stays in sight, and keys in a field are just letters', async () => {
   await fresh(); await openCircuit(); await libDrop('Resistor', 600, 300);
@@ -398,4 +398,33 @@ test('circuit: boards are modules, and the program is linked to the one you choo
   await page.reload(); await page.waitForTimeout(100); assert.deepEqual(await kinds(), [['mcu', 'esp32c3'], ['board', undefined]]);
   await page.locator('.part.mcu .grab').click({ force: true }); await page.click('#unlink-program'); await page.waitForTimeout(60); assert.deepEqual(await kinds(), [['mcu', 'esp32c3'], ['mcu', 'esp32s3']]);
   await page.click('#bring'); await page.waitForTimeout(80); assert.equal((await kinds()).filter(([t]) => t === 'board').length, 1, 'uses the board that is there'); assert.deepEqual(await issues(), []);
+});
+
+test('toolbox: rotate and mirror one part, several at once, and while dragging', async () => {
+  await fresh(); await openCircuit(); await libDrop('Capacitor', 600, 300);
+  const all = async () => (await sheet()).parts.map(({ rot, flip, x, y }) => ({ rot, flip, x, y })), rots = async () => (await all()).map((p) => p.rot), part = (i) => page.locator('.part .grab').nth(i), settle = () => page.waitForTimeout(50);
+  // selected: the buttons and keys turn it at once
+  await page.click('#tool-cw'); await settle(); assert.deepEqual(await rots(), [1]); await page.click('#tool-cw'); await settle(); assert.deepEqual(await rots(), [2]);
+  await page.click('#tool-ccw'); await page.click('#tool-ccw'); await page.click('#tool-ccw'); await settle(); assert.deepEqual(await rots(), [3]); assert.equal(await page.getAttribute('#tool-select', 'aria-pressed'), 'true');
+  await page.keyboard.press('r'); await settle(); assert.deepEqual(await rots(), [0]); await page.keyboard.press('Shift+R'); await settle(); assert.deepEqual(await rots(), [3]);
+  await page.keyboard.press('Control+z'); await settle(); assert.deepEqual(await rots(), [0]);
+  // nothing selected: a tool that turns every part you click
+  await libDrop('Resistor', 800, 300); await page.keyboard.press('Escape'); await settle(); await page.click('#tool-cw'); assert.equal(await page.getAttribute('#tool-cw', 'aria-pressed'), 'true');
+  await part(0).click(); await settle(); await part(1).click(); await settle(); await part(1).click(); await settle(); assert.deepEqual(await rots(), [1, 2]);
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT + '-turn.png' });
+  await page.click('#tool-mirror'); await part(0).click(); await settle(); assert.equal((await all())[0].flip, true); await page.keyboard.press('Control+z'); await settle();
+  await page.keyboard.press('Escape'); assert.equal(await page.getAttribute('#tool-select', 'aria-pressed'), 'true');
+  // several parts go round their middle, and four quarters bring them back
+  await page.keyboard.press('Control+a'); await settle(); const was = await all(); await page.keyboard.press('r'); await settle(); const now = await all();
+  assert.ok(Math.abs(was[0].x - was[1].x) > 100 && Math.abs(now[0].y - now[1].y) > 100 && Math.abs(now[0].x - now[1].x) < 20, JSON.stringify(now));
+  for (let i = 0; i < 3; i++) { await page.keyboard.press('r'); await settle(); } assert.deepEqual(await all(), was);
+  await page.keyboard.press('m'); await settle(); assert.ok((await all())[0].x > (await all())[1].x);
+  // while dragging: part of the same undo step
+  await page.keyboard.press('Control+z'); await page.keyboard.press('Escape'); await settle(); const b = await part(1).boundingBox(), x = b.x + b.width / 2, y = b.y + b.height / 2;
+  await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 60, y + 120, { steps: 4 }); await page.keyboard.press('r'); await page.mouse.move(x + 80, y + 160, { steps: 3 }); await page.mouse.up(); await settle();
+  assert.equal((await rots())[1], 3); assert.ok((await all())[1].y > was[1].y + 50); await page.keyboard.press('Control+z'); await settle(); assert.deepEqual(await all(), was);
+});
+test('toolbox: fits in a low window', async () => {
+  await fresh(); await openCircuit();
+  for (const [width, height] of [[1366, 640], [1280, 720], [1000, 560]]) { await page.setViewportSize({ width, height }); await page.waitForTimeout(60); const t = await page.locator('#toolbox').boundingBox(), z = await page.locator('#sheet').boundingBox(); assert.ok(t.y >= z.y && t.y + t.height <= z.y + z.height, JSON.stringify([width, height, t, z])); if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-${height}.png` }); }
 });
