@@ -1,6 +1,6 @@
 """Wirebench for Windows: opens the editor in its own window and keeps projects as files in the app folder.
 
-Uses only Python's standard library. A small web server, reachable from this computer alone, hands the editor
+Uses Python's standard library, and pySerial for the board on the USB cable. A small web server, reachable from this computer alone, hands the editor
 to a Microsoft Edge window without tabs or address bar and reads and writes the project files.
 """
 import ctypes
@@ -20,6 +20,9 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 APP = Path(__file__).resolve().parent
+sys.path.insert(0, str(APP))
+from board import Board, find_ports  # noqa: E402 - they sit next to this file, where Python doesn't look by itself
+
 ROOT = Path(os.environ.get("WIREBENCH_HOME") or APP.parent)
 PROJECTS, SKETCHES = ROOT / "projects", ROOT / "sketches"
 UNSAVED = PROJECTS / "unsaved"
@@ -28,6 +31,8 @@ WINDOWS = os.name == "nt"
 ENDING = ".wirebench.json"
 # Wirebench.exe starts this again after any other exit code.
 FINISHED = 10
+# Requests that leave the files alone, so they needn't wait for each other.
+NO_FILES = {f"/api/{name}" for name in ("here", "goodbye", "log", "ports", "connect", "disconnect", "hands", "board")}
 MAX_BODY = 64 * 1024 * 1024
 TYPES = {".html": "text/html; charset=utf-8", ".woff2": "font/woff2", ".ico": "image/x-icon", ".css": "text/css; charset=utf-8"}
 RESERVED = {"con", "prn", "aux", "nul", *(f"{d}{n}" for d in ("com", "lpt") for n in range(1, 10))}
@@ -283,6 +288,7 @@ class Server(ThreadingHTTPServer):
         self.open = set()  # the windows that have reported and haven't said goodbye
         self.met = False
         self.contact = time.monotonic()
+        self.board = Board(log)
 
     @property
     def address(self):
@@ -368,6 +374,11 @@ class Handler(BaseHTTPRequestHandler):
                 ("POST", "/api/sketch"): lambda: open_sketch(body),
                 ("POST", "/api/folder"): lambda: {"opened": open_in_windows(PROJECTS), "path": str(PROJECTS)},
                 ("POST", "/api/shortcut"): lambda: make_shortcut(),
+                ("GET", "/api/ports"): lambda: {"ports": find_ports()},
+                ("POST", "/api/connect"): lambda: self.server.board.connect(body["port"]),
+                ("POST", "/api/disconnect"): lambda: self.server.board.disconnect(),
+                ("POST", "/api/hands"): lambda: self.server.board.set_hands(body["hands"]),
+                ("POST", "/api/board"): lambda: self.server.board.report(int(body["seen"]), int(body["lines"])),
                 ("POST", "/api/here"): lambda: {},
                 ("POST", "/api/goodbye"): lambda: self.server.goodbye(window),
                 ("POST", "/api/log"): lambda: log("editor: " + str(body["text"])[:1000]) or {},
@@ -377,7 +388,7 @@ class Handler(BaseHTTPRequestHandler):
             self.server.contact, window = time.monotonic(), self.headers.get("X-Wirebench-Window")
             if window and path != "/api/goodbye":
                 self.server.here(window)
-            if path in ("/api/here", "/api/goodbye", "/api/log"):
+            if path in NO_FILES:
                 result = action()
             else:
                 with disk:
@@ -523,6 +534,7 @@ def main():
     log("resumed" if resume else "started")
     window = None if resume or "--no-window" in sys.argv else open_window(server.url)
     log("stopped: " + wait_for_windows(server, window))
+    server.board.disconnect()
     with disk:  # let a save that is under way finish
         RUNNING.unlink(missing_ok=True)
     return None

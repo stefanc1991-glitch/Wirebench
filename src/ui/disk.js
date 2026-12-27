@@ -15,7 +15,7 @@ const hasFile = () => disk.name !== null || wanted;
 const now = () => JSON.stringify(store.project);
 const dirty = () => now() !== disk.text;
 const send = (path, body, extra) => fetch('/api/' + path, { method: body ? 'POST' : 'GET', headers: { 'X-Wirebench-Key': key, 'X-Wirebench-Window': me }, body: body && JSON.stringify(body), ...extra });
-async function ask(path, body) {
+export async function ask(path, body) {
   let r, answer;
   try { r = await send(path, body); answer = await r.json(); } catch { throw Object.assign(new Error('Wirebench lost contact with its folder. Start Wirebench again and leave this window open: it then saves by itself.'), { gone: true }); }
   if (!r.ok) throw Object.assign(new Error(answer.error), { status: r.status });

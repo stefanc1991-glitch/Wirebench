@@ -19,13 +19,19 @@ export const store = {
   /** Only Run starts the simulation. Opening a project stops it. */
   running: false,
   controls: new Map(),
+  /** Outputs you set by hand instead of the program: node key -> value. */
+  hands: new Map(),
   result: null, output: null,
   past: [], future: [], lastMerge: null,
   listeners: [],
   /** Set in the desktop app, where projects are files. Otherwise the project is kept in the browser. */
   keeper: null,
 };
-export const sim = { it: new Simulator(store.controls) };
+export const sim = { it: new Simulator(store.controls, Math.random, store.hands) };
+/** The real board, while a program with the live link answers. It takes the place of the simulation. */
+export const live = { it: null };
+/** Where the values on screen come from. */
+export const shown = () => live.it ?? sim.it;
 
 export const patch = () => store.project.patches[here().patch];
 export const here = () => store.trail[store.trail.length - 1];
@@ -48,6 +54,8 @@ function settle() {
   sheet.result = checkCircuit(store.project, store.result.flat);
   sheet.missing = missing(store.project, store.result.flat);
   sim.it.load(store.project);
+  live.it?.load(store.project);
+  for (const k of store.hands.keys()) if (!store.result.flat.byKey.has(k)) store.hands.delete(k);
   if (store.keeper) store.keeper(); else write(KEY, JSON.stringify(store.project));
 }
 function trailValid() {
@@ -100,7 +108,7 @@ export function openProject(json) {
   } else edit((_) => { store.project = p; });
   store.trail = [{ patch: p.main, key: '' }];
   store.selected.clear(); store.sheet.selected.clear(); store.sheet.wire = null;
-  store.controls.clear();
+  store.controls.clear(); store.hands.clear();
   restart();
   changed({ all: true, fit: true });
 }
@@ -109,7 +117,7 @@ export function boot(json, fallback) {
   store.trail = [{ patch: store.project.main, key: '' }];
   settle();
 }
-export function restart() { sim.it = new Simulator(store.controls); sim.it.load(store.project); }
+export function restart() { sim.it = new Simulator(store.controls, Math.random, store.hands); sim.it.load(store.project); }
 
 export function goInto(node) {
   if (!isCustom(node.type)) return;

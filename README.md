@@ -32,13 +32,23 @@ The **Circuit** view shows how the real parts are connected. `src/core/parts.js`
 
 ## The Windows app
 
-`Wirebench.exe` (`desktop/launcher.c`) starts the Python in `app/python` with `desktop/wirebench.py`. That runs a small web server, reachable from the same computer only, and opens the editor in a Microsoft Edge window without tabs. It uses Python's standard library alone.
+`Wirebench.exe` (`desktop/launcher.c`) starts the Python in `app/python` with `desktop/wirebench.py`. That runs a small web server, reachable from the same computer only, and opens the editor in a Microsoft Edge window without tabs. Besides Python's standard library it uses pySerial, for the board.
 
 - It starts with an empty project. “Save project” gives it a file in `projects/`, with the program and the circuit in it. From then on `src/ui/disk.js` saves shortly after each change. The browser version doesn't use it.
 - Work that has no file yet is copied to `projects/unsaved/`, and offered under Projects after a crash.
 - A file that was changed elsewhere is never overwritten: your version gets a new name. Deleted projects move to `projects/deleted/`.
 - The app stops a few seconds after its last window closes. If something cuts it off earlier, such as a virus scanner, `Wirebench.exe` starts it again at the same address and the open window goes on. `app/log.txt` says what happened.
 - To update, replace `app` and `Wirebench.exe`. Projects stay where they are.
+
+## The board on USB
+
+The app lists the COM ports, and one click connects to a board, like the Serial Monitor of Arduino IDE. From then on every value on screen comes from the program on the board instead of the simulation: in the nodes, on the Bench and beside the board's pins in the circuit. On the Bench you can set an output by hand.
+
+- This needs the **live link**, a piece of code that “Put on board” adds to the sketch (a switch there leaves it out). `src/core/live.js` has that code, what the two sides say to each other, and `LiveView`, which looks like a simulation to the editor but gets its values from the board.
+- The board is silent until Wirebench asks, and never waits for it. Without word from Wirebench for 3 seconds it takes its outputs back.
+- On an S3 or C3 the link listens on both the serial port and the chip's own USB socket, whatever “USB CDC On Boot” says.
+- `desktop/board.py` opens the port. Only one program at a time can do that, so it lets go as soon as it sees the tools that Arduino IDE uses to finish a build and upload, and comes back 6 seconds after the last of them.
+- The sketch carries a number made from its code, so Wirebench can tell that the board runs an older program.
 
 | Path | What's there |
 |---|---|
@@ -55,9 +65,9 @@ The **Circuit** view shows how the real parts are connected. `src/core/parts.js`
     npm test             # needs the two builds above, g++ and Chrome (set CHROME to its path)
 
 - `tests/host.test.js` compiles random projects with a fake clock and compares every output with the simulator, each millisecond. Set `RANDOM_PROJECTS` for more.
-- `tests/compile-cores.mjs <board> [count]` compiles sketches against the real Arduino cores and libraries.
-- `tests/avr-emulator.mjs` runs a real Uno build on an emulated chip.
-- `tests/desktop.test.js` runs the app's Python with a temporary folder and drives its window in Chrome.
+- `tests/compile-cores.mjs <board> [count]` compiles sketches against the real Arduino cores and libraries. `CDC=0` turns “USB CDC On Boot” off.
+- `tests/avr-emulator.mjs` runs a real Uno build on an emulated chip, with and without the live link.
+- `tests/desktop.test.js` runs the app's Python with a temporary folder and drives its window in Chrome. Its board on USB is a sketch compiled for this PC behind a pseudo terminal (`tests/mock/plug.py`).
 
 The core and emulator tests need toolchains, given as JSON in `CORES`: `avr` (Arduino AVR core), `libs` (folder of library checkouts), `esp32core`, `sdk` (`esp32s3`, `esp32c3`, `esp32` library folders), `xtensa` and `riscv` (compilers).
 

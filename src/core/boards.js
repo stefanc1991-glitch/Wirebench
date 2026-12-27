@@ -1,4 +1,5 @@
 // What each board's pins can do. Pins that would break the board (flash, USB, serial) are left out.
+// usb: the chip has a USB socket of its own, besides the serial port.
 
 const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
 const classic = (digital, pwm, analog, analogOnly = []) => [
@@ -25,12 +26,12 @@ export const BOARDS = {
       { 2: 'built-in LED on most boards', 12: 'must be low at power-up', 0: 'BOOT button', 34: 'input only', 35: 'input only', 36: 'input only', 39: 'input only', 16: 'used by PSRAM on WROVER', 17: 'used by PSRAM on WROVER' }, [34, 35, 36, 39]),
   },
   esp32s3: {
-    name: 'ESP32-S3 DevKit', family: 'esp32', adc: 4095, led: null, i2c: ['8', '9'],
+    name: 'ESP32-S3 DevKit', family: 'esp32', adc: 4095, led: null, i2c: ['8', '9'], usb: true,
     pins: gpio([1, 2, ...range(4, 18), 21, ...range(38, 42), 47, 48, 3, 0], [...range(1, 18)],
       { 48: 'colour LED on many boards', 3: 'read at power-up', 0: 'BOOT button' }),
   },
   esp32c3: {
-    name: 'ESP32-C3', family: 'esp32', adc: 4095, led: '8', i2c: ['8', '9'],
+    name: 'ESP32-C3', family: 'esp32', adc: 4095, led: '8', i2c: ['8', '9'], usb: true,
     pins: gpio([0, 1, 3, 4, 5, 6, 7, 10, 2, 8, 9], [0, 1, 2, 3, 4], { 2: 'read at power-up', 8: 'built-in LED on many boards', 9: 'BOOT button' }),
   },
   pico: {

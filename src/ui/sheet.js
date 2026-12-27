@@ -1,11 +1,12 @@
 // The circuit sheet: place parts, connect their pins, see what belongs to the program.
 import { h, $, icon, fill } from './dom.js';
-import { store, sim, edit, changed, reveal, revealPart, setView } from './store.js';
+import { store, shown, edit, changed, reveal, revealPart, setView } from './store.js';
 import { newId, createNode } from '../core/graph.js';
 import { PART_LIST, PARTS } from '../core/parts.js';
 import { circuitOf, createPart, describePart, addFromProgram, addToProgram, nodeTypesFor, linkedNode, hardware, setNodePin, programBoard, partsList, LINKS, wireRun, eraseWires, eraseParts, linkProgram, unlinkProgram, setRef } from '../core/circuit.js';
 import { blocksOf, blockAround, withContents, fitBlock, addBlockPin, removeBlockPin, groupIntoBlock, ungroupBlock } from '../core/blocks.js';
-import { BOARDS } from '../core/boards.js';
+import { BOARDS, voltsOf } from '../core/boards.js';
+import { toText } from '../core/types.js';
 import { NODES } from '../core/nodes.js';
 import { routeAll } from '../core/route.js';
 import { makeViewport, track } from './viewport.js';
@@ -151,9 +152,8 @@ function partEl(p, d, ends, all, problem) {
       el.append(flat ? label(q.x + 26 * dir, q.y + 5, q.name, q.d === 'l' ? 'start' : 'end', 'pinname') : h('text', { transform: `translate(${q.x + 5} ${q.y + (q.d === 'u' ? 26 : -26)}) rotate(-90)`, 'text-anchor': q.d === 'u' ? 'end' : 'start', class: 'pinname' }, q.name));
       if (q.no && flat) el.append(label(q.x + 10 * dir, q.y - 3, q.no, 'middle', 'no'));
     }
-    if (p.type === 'board' && q.gpio) { // what an MCU pin node reads or writes, beside the real pin
-      const n = store.result.flat.nodes.find((x) => x.type === 'mcuPin' && x.props.pin === q.gpio);
-      if (n) { const t = label(q.x - 6 * dir, q.y - 6, '', q.d === 'l' ? 'end' : 'start', 'live'); el.append(t); meters.push({ t, key: n.key }); }
+    if (p.type === 'board' && !['signal', undefined].includes(store.result.pins.get(q.gpio)?.use)) { // what the pin does right now
+      const t = label(q.x - 6 * dir, q.y - 6, '', q.d === 'l' ? 'end' : 'start', 'live'); el.append(t); meters.push({ t, gpio: q.gpio });
     }
     el.append(pinEl(p, q, ends, all));
   }
@@ -164,8 +164,9 @@ function partEl(p, d, ends, all, problem) {
 const nameOfShort = (p, d) => p.label || (p.type === 'custom' || p.type === 'sensor' ? p.props.value : d.box ? d.title.replace(/ \((?!HC|DHT|I²C|WS).*\)$/, '') : '');
 
 export function sheetLive() {
-  for (const m of meters) { const s = sim.it.now ? sim.it.memory.get(m.key)?.show?.text ?? '' : ''; if (m.t.textContent !== s) m.t.textContent = s; }
-  for (const l of lights) { const s = sim.it.memory.get(l.key)?.show, v = !s ? 0 : s.level === undefined ? +s.on : Math.sqrt(s.level); if (v !== l.last) l.el.style.fillOpacity = l.last = v; }
+  const it = shown(), volts = voltsOf(BOARDS[store.project.board]);
+  for (const m of meters) { const r = it.now && it.ok && it.pins.has(m.gpio) ? it.read(m.gpio) : null, s = !r ? '' : r.max > 1 ? `${toText((r.raw / r.max) * volts)} V` : r.raw ? 'HIGH' : 'LOW'; if (m.t.textContent !== s) m.t.textContent = s; }
+  for (const l of lights) { const s = it.memory.get(l.key)?.show, v = !s ? 0 : s.level === undefined ? +s.on : Math.sqrt(s.level); if (v !== l.last) l.el.style.fillOpacity = l.last = v; }
 }
 
 function drawProblems(list) {

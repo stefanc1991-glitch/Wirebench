@@ -1,13 +1,15 @@
 // Runs the desktop app's Python with a temporary folder and drives its window. Run "npm run build" and desktop/build.py first.
 import test, { before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { cpSync, existsSync, mkdtempSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
+import { generate } from '../src/core/codegen.js';
+import { BOARDS } from '../src/core/boards.js';
 
 const built = fileURLToPath(new URL('../dist/Wirebench/app', import.meta.url));
 let browser, home, app, info, ctx, page, errors, outside;
@@ -18,7 +20,7 @@ const read = (name) => JSON.parse(readFileSync(join(home, 'projects', name + '.w
 const put = (name, p) => writeFileSync(join(home, 'projects', name + '.wirebench.json'), JSON.stringify(p));
 const url = () => `http://127.0.0.1:${info.port}/?key=${info.key}`;
 async function launch(how = '--no-window', env = {}) {
-  app = spawn('python3', ['-I', '-B', join(home, 'app/wirebench.py'), how], { stdio: 'inherit', env: { ...process.env, ...env } });
+  app = spawn('python3', ['-I', '-B', join(home, 'app/wirebench.py'), how], { stdio: 'inherit', env: { ...process.env, WIREBENCH_PORT: 'COM5', ...env }, cwd: home });
   app.done = new Promise((r) => app.on('exit', r));
   info = await until(() => { try { return JSON.parse(readFileSync(join(home, 'app/running.json'), 'utf8')); } catch { return null; } }, 'start');
 }
@@ -36,7 +38,7 @@ before(async () => { browser = await chromium.launch({ executablePath: process.e
 after(() => browser.close());
 beforeEach(async (t) => {
   home = mkdtempSync(join(tmpdir(), 'Wirebench é ')); mkdirSync(join(home, 'app')); errors = []; outside = [];
-  for (const f of ['wirebench.py', 'wirebench.ico', 'web']) cpSync(join(built, f), join(home, 'app', f), { recursive: true });
+  for (const f of ['wirebench.py', 'board.py', 'serial', 'wirebench.ico', 'web']) cpSync(join(built, f), join(home, 'app', f), { recursive: true });
   await launch();
   ctx = await browser.newContext({ viewport: { width: 1440, height: 860 }, permissions: ['clipboard-read', 'clipboard-write'] });
   ctx.on('request', (r) => { if (!r.url().startsWith('http://127.0.0.1') && !/^(blob|data):/.test(r.url())) outside.push(r.url()); });
@@ -170,4 +172,92 @@ test('only its own window gets in, and only to its own folders', async () => {
   const r = JSON.parse((await api('/api/save', { body: { name: null, title: '..\\..\\CON', text: '{}' } })).text); assert.notEqual(r.name.toUpperCase(), 'CON'); assert.ok(files().includes(r.name + '.wirebench.json'));
   assert.equal(JSON.parse((await api('/api/save', { body: { name: null, title: 'nul', text: '{}' } })).text).name, 'Project nul');
   assert.equal((await api('/api/save', { body: { name: null, title: 'x', text: '{' } })).status, 400);
+});
+
+/** Compiles the program for this PC and plugs it in as a board. Its pins read what set() says; written() tells what it did with them. */
+function plugIn(t, project) {
+  const g = generate(project, { live: project.live !== false }), dir = mkdtempSync(join(tmpdir(), 'wbp-')), mock = fileURLToPath(new URL('./mock', import.meta.url)), world = join(dir, 'world'), did = join(dir, 'did');
+  writeFileSync(world, ''); writeFileSync(did, '');
+  writeFileSync(join(dir, 's.cpp'), `#define WIRED\n#include "Arduino.h"\n#include "libs.h"\nunsigned long T = 0; int ADC = ${BOARDS[project.board].adc}; uint32_t seed = 5; SerialT Serial; TwoWire Wire;\n${g.code}
+int main() {
+  setup();
+  const auto start = std::chrono::steady_clock::now();
+  int was[100] = {};
+  for (;; usleep(1000)) {
+    T = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+    if (FILE *f = fopen("${world}", "r")) { int pin, v; while (fscanf(f, "%d=%d", &pin, &v) == 2) world[pin] = v; fclose(f); }
+    loop();
+    for (int i = 0; i < 100; i++) if (written[i] != was[i]) { was[i] = written[i]; fprintf(stderr, "%d=%d\\n", i, written[i] - 1); }
+  }
+}`);
+  execFileSync('g++', ['-std=c++17', '-I', mock, join(dir, 's.cpp'), '-o', join(dir, 's')]);
+  const plug = spawn('python3', ['-I', join(mock, 'plug.py'), join(dir, 's'), join(home, 'COM5')], { stdio: ['ignore', 'inherit', openSync(did, 'a')] }), gone = new Promise((r) => plug.on('exit', r));
+  const unplug = async () => { plug.kill(); await gone; };
+  t.after(async () => { await unplug(); rmSync(dir, { recursive: true }); });
+  return { unplug, set: (s) => writeFileSync(world, s), written: (pin) => readFileSync(did, 'utf8').trim().split('\n').filter((l) => l.startsWith(pin + '=')).at(-1)?.split('=')[1] };
+}
+const usb = () => page.locator('#usb').innerText();
+const usbSays = (text) => until(async () => await usb() === text, `board button “${text}”`, 12000);
+const project = () => page.evaluate(() => structuredClone(window.wirebench.store.project));
+/** A knob on 1 that switches the LED on 4 above a half, a button on 5, a dimmer on 6 and a line of text for every press. */
+const LAMP = { format: 'wirebench', version: 1, name: 'Lamp', board: 'esp32c3', main: 'main', patches: { main: { id: 'main', name: 'Main', nodes: [
+  { id: 'knob', type: 'analogIn', x: 40, y: 40, props: { pin: '1' }, values: {} }, { id: 'more', type: 'compare', x: 320, y: 40, props: {}, values: { b: 0.5 } }, { id: 'led', type: 'led', x: 620, y: 40, props: { pin: '4', active: 'high' }, values: {} },
+  { id: 'push', type: 'button', x: 40, y: 240, props: { pin: '5' }, values: {} }, { id: 'count', type: 'counter', x: 320, y: 240, props: { wrap: 0 }, values: {} }, { id: 'say', type: 'serial', x: 620, y: 240, props: {}, values: {} },
+  { id: 'dim', type: 'mcuPin', x: 620, y: 420, props: { signal: 'analog', dir: 'write', pin: '6', lo: 0, hi: 3.3 }, values: { volts: 1.1 } },
+], wires: [['knob.value', 'more.a'], ['more.y', 'led.on'], ['push.press', 'count.up'], ['count.y', 'say.text']].map(([a, b], i) => ({ id: 'w' + i, from: a.split('.'), to: b.split('.') })) } } };
+const openLamp = async (more) => { await page.setInputFiles('#file', { name: 'lamp.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({ ...LAMP, ...more })) }); await until(async () => await page.inputValue('#project-name') === 'Lamp', 'open'); };
+const value = (node, i = 0) => page.locator(`.node[data-id=${node}] .val`).nth(i).innerText();
+const card = (name) => page.locator('#bench-parts li', { hasText: name });
+
+test('usb: a board shows its real values and takes orders', async (t) => {
+  await openLamp(); assert.equal(await usb(), 'No board');
+  const board = plugIn(t, await project()); board.set('1=1024 5=1');
+  await usbSays('Connect COM5');
+  await page.click('#play'); await page.click('#usb'); await usbSays('COM5 live');
+  await page.waitForSelector('#play', { state: 'hidden' }); assert.match(await page.locator('#run').getAttribute('class'), /real/);
+  await until(async () => await value('knob') === '0.25', 'knob'); assert.equal(await card('LED').locator('.led').evaluate((e) => e.style.getPropertyValue('--on')), '0');
+  assert.equal(await card('Analog sensor').locator('.read').innerText(), '0.25'); assert.equal(await card('Analog sensor').locator('input').count(), 0);
+  board.set('1=3000 5=1'); await until(async () => await value('more') === 'on', 'compare'); await until(async () => await card('LED').locator('.led').evaluate((e) => e.style.getPropertyValue('--on')) === '1', 'LED on the bench');
+  assert.equal(board.written(4), '1'); assert.equal(await value('dim', 1), '1.1');
+  board.set('1=3000 5=0'); await until(async () => await card('Button').locator('.read').innerText() === 'On', 'button'); await until(async () => await value('count') === '1', 'counter');
+  await until(async () => /1$/.test(await page.locator('#console-lines').innerText()), 'text from the board');
+  // An output set from here, while the program wants something else.
+  await card('LED').getByLabel('Set by hand').check(); assert.ok(await card('LED').getByLabel('LED: on').isChecked());
+  await card('LED').getByLabel('LED: on').uncheck(); await until(() => board.written(4) === '0', 'LED off by hand');
+  await card('MCU pin').getByLabel('Set by hand').check(); await card('MCU pin').locator('input[type=range]').fill('2.2'); await until(async () => await value('dim', 1) === '2.2', 'voltage by hand');
+  await card('LED').getByLabel('Set by hand').uncheck(); await until(() => board.written(4) === '1', 'LED back to the program');
+  // The circuit shows the same pins.
+  await page.evaluate(() => { const b = document.querySelector('#view-circuit'); b.click(); }); await page.click('#sheet-empty-bring'); await until(async () => (await page.locator('#sheet .live').allTextContents()).filter(Boolean).sort().join() === '2.2 V,2.42 V,HIGH,LOW', 'pins in the circuit');
+  await page.click('#view-program');
+  await page.click('#real-off'); await usbSays('Connect COM5'); await page.waitForSelector('#play', { state: 'visible' });
+  assert.equal(await page.evaluate(() => window.wirebench.store.running), false);
+});
+test('usb: unplugging, another program version and a reload', async (t) => {
+  await openLamp(); const p = await project(), board = plugIn(t, p); board.set('1=1024 5=1');
+  await usbSays('Connect COM5'); await page.click('#usb'); await usbSays('COM5 live');
+  await rename('Lamp two'); await page.waitForTimeout(100); assert.equal(await page.locator('#real-text').innerText(), 'Live from COM5');
+  await page.locator('.node[data-id=more] input').first().fill('0.1'); await page.keyboard.press('Enter');
+  await until(async () => /older program/.test(await page.locator('#real-text').innerText()), 'older program');
+  await page.click('#usb'); assert.match(await page.locator('#usb-box').innerText(), /different from the one on your screen/); await page.keyboard.press('Escape');
+  // A node that the board doesn't know yet stays empty.
+  await page.evaluate(() => window.wirebench.store.project.patches.main.nodes.push({ id: 'extra', type: 'analogIn', x: 40, y: 600, props: { pin: '2' }, values: {} })); await page.click('#undo'); await page.click('#redo');
+  await until(async () => await value('knob') === '0.25', 'knob');
+  await board.unplug(); await usbSays('COM5 unplugged'); await page.waitForSelector('#play', { state: 'visible' });
+  const next = plugIn(t, p); next.set('1=2048 5=1'); await usbSays('COM5 live'); await until(async () => await value('knob') === '0.5', 'the new board');
+  await page.close(); page = await openWindow(); await usbSays('COM5 live');
+});
+test('usb: Arduino IDE gets the port when it uploads', async (t) => {
+  await openLamp(); const board = plugIn(t, await project()); board.set('1=1024 5=1');
+  await usbSays('Connect COM5'); await page.click('#usb'); await usbSays('COM5 live');
+  const tool = join(home, 'esptool'); cpSync('/bin/sleep', tool); execFileSync(tool, ['1.5']);
+  assert.equal(await usb(), 'COM5 paused');
+  await usbSays('COM5 live');
+});
+test('usb: a board without the live link says what to do, and its text still arrives', async (t) => {
+  await openLamp({ live: false }); const board = plugIn(t, await project()); board.set('5=1');
+  await usbSays('Connect COM5'); await page.click('#usb'); await usbSays('COM5 no answer');
+  board.set('5=0'); await until(async () => /1$/.test(await page.locator('#console-lines').innerText()), 'text');
+  await page.waitForSelector('#usb-box[open]', { timeout: 8000 }); await page.click('#usb-upload'); assert.ok(await page.locator('#upload[open]').isVisible());
+  assert.ok(!await page.locator('#up-live').isChecked()); await page.click('#up-copy'); assert.doesNotMatch(await page.evaluate(() => navigator.clipboard.readText()), /liveLink/);
+  await page.check('#up-live'); await page.click('#up-copy'); assert.match(await page.evaluate(() => navigator.clipboard.readText()), /liveLink\(now\);/);
 });

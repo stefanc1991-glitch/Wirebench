@@ -30,8 +30,8 @@ async function runOnHost(project, g) {
   return (await exec(join(dir, 's'), { maxBuffer: 1 << 29 })).stdout.split('\n').slice(0, -1);
 }
 
-async function compare(project) {
-  const g = generate(project);
+async function compare(project, how) {
+  const g = generate(project, how);
   assert.ok(g.ok, JSON.stringify(g.problems));
   const board = await runOnHost(project, g);
   const controls = new Map(), sim = new Simulator(controls, rng(5));
@@ -81,5 +81,11 @@ test('simulator and board agree', { concurrency: availableParallelism() }, async
   const jobs = EXAMPLES.map((e) => t.test(`example: ${e.name}`, () => compare(e.project)));
   for (let seed = 1; seed <= Number(process.env.RANDOM_PROJECTS ?? 40); seed++) jobs.push(t.test(`random project ${seed}`, () => compare(randomProject(seed, 22, seed % 2 ? 'mega' : 'esp32s3'))));
   for (const board of ['esp32s3', 'mega']) jobs.push(t.test(`pins that are watched, on ${board}`, () => compare(watched(board))));
+  await Promise.all(jobs);
+});
+test('the live link changes nothing while nobody asks', { concurrency: availableParallelism() }, async (t) => {
+  const jobs = [];
+  for (let seed = 101; seed <= 112; seed++) jobs.push(t.test(`random project ${seed}`, () => compare(randomProject(seed, 22, seed % 2 ? 'mega' : 'esp32c3'), { live: true })));
+  for (const board of ['esp32s3', 'mega']) jobs.push(t.test(`pins that are watched, on ${board}`, () => compare(watched(board), { live: true })));
   await Promise.all(jobs);
 });

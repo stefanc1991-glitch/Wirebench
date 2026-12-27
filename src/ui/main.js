@@ -1,11 +1,12 @@
 import { $, h, icon } from './dom.js';
-import { store, sim, boot, restart, edit, undo, redo, openProject, goTo, endMerge, setView } from './store.js';
+import { store, sim, live, boot, restart, edit, undo, redo, openProject, goTo, endMerge, setView } from './store.js';
 import { initCanvas, renderCanvas, renderLive, fit, zoom, showNode, openPalette, actions, select } from './canvas.js';
 import { closePalette } from './palette.js';
 import { initSheet, renderSheet, renderSheetInspector, renderLists, showSheetTab, sheetLive, fitSheet, zoomSheet, showPart, openParts, bringParts, sheetActions, selectParts, partsText } from './sheet.js';
 import { toolKey, undoCorner, stopWire } from './tools.js';
 import { disk, startDisk, saveNow, keepNew } from './disk.js';
 import { renderLibrary, renderTop, renderInspector, renderCode, openUpload, openProjects, changeBoard, copyText, saveFile, sketchName } from './panels.js';
+import { usb, startUsb, refreshLive, disconnect, outdated } from './usb.js';
 import { renderBench, benchLive, clearConsole } from './bench.js';
 import { EXAMPLES } from '../core/examples.js';
 import { toast } from './toast.js';
@@ -22,6 +23,7 @@ function refresh(what) {
   setTimeout(() => {
     if (!queued) return;
     const w = queued; queued = null;
+    if (w.usb && Object.keys(w).length === 1) { renderBench(); return renderPlay(); }
     if (w.view) showView();
     if (store.view === 'circuit') {
       renderSheet(); renderTop(); renderLists();
@@ -52,19 +54,22 @@ function showView() {
   if (location.hash !== hash && (c || location.hash)) location.hash = hash;
 }
 function renderPlay() {
-  const b = $('play'), on = store.running;
+  const b = $('play'), on = store.running, real = !!live.it;
   b.replaceChildren(icon(on ? 'pause' : 'play'), h('span', {}, on ? 'Pause' : 'Run'));
   b.setAttribute('aria-label', on ? 'Pause simulation' : 'Run simulation');
-  $('run').classList.toggle('running', on);
-  $('bench-idle').hidden = on || !$('bench-parts').querySelector('li');
+  $('run').classList.toggle('running', on); $('run').classList.toggle('real', real);
+  b.hidden = $('restart').hidden = $('clock').hidden = real; $('real').hidden = !real;
+  if (real) $('real-text').textContent = outdated() ? `Live from ${usb.port}, older program` : `Live from ${usb.port}`;
+  $('bench-idle').hidden = on || real || !$('bench-parts').querySelector('li');
 }
-function togglePlay() { store.running = !store.running; renderPlay(); }
+function togglePlay() { if (live.it) return; store.running = !store.running; renderPlay(); }
 
 let last = 0;
 function frame(t) {
   const dt = Math.min(100, t - last) + frame.rest; last = t;
   const steps = Math.floor(dt); frame.rest = dt - steps;
   if (store.running && sim.it.ok) try { for (let i = 0; i < steps; i++) sim.it.step(1); } catch (e) { sim.it.ok = false; store.running = false; renderPlay(); console.error(e); toast('The simulation stopped because of an error.'); }
+  refreshLive();
   if (store.view === 'circuit') sheetLive(); else renderLive();
   benchLive();
   const s = Math.floor(sim.it.now / 1000), c = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -144,6 +149,7 @@ function start(saved) {
   fit();
   if (location.hash === '#circuit' || saved?.view === 'circuit') setView('circuit');
   document.fonts?.ready.then(renderCanvas);
+  on('real-off', disconnect); startUsb(openUpload);
   requestAnimationFrame((t) => { last = t; frame(t); });
 }
 const hot = window.claude?.hot;
@@ -151,4 +157,4 @@ hot?.snapshot?.(() => ({ project: store.project, view: store.view }));
 if (disk.on) startDisk(start);
 else if (hot?.ready) hot.ready(start); else start(hot?.data ?? {});
 // For tests and curious people: open the browser console and look around.
-window.wirebench = { store, sim };
+window.wirebench = { store, sim, live, usb };

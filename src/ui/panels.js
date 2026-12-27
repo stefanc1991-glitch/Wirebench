@@ -1,5 +1,6 @@
 // Everything around the board: node library, inspector, code, problems and dialogs.
 import { disk, openUnsaved, dropUnsaved, listFiles, openFile, keepNew, duplicateFile, deleteFile, showFolder, makeShortcut, openInIde } from './disk.js';
+import { liveProgram } from './usb.js';
 import { h, $, icon, fill } from './dom.js';
 import { store, patch, here, nodeById, look, edit, changed, goInto, goTo, openProject, reveal } from './store.js';
 import { isCustom, flatten, capFor, refitPins, emptyProject, newId, createNode, uses, CATEGORIES } from '../core/library.js';
@@ -194,13 +195,13 @@ export async function copyText(text, what) {
 
 const IDE_BOARD = { uno: 'Arduino Uno', nano: 'Arduino Nano', mega: 'Arduino Mega or Mega 2560', esp32: 'ESP32 Dev Module', esp32s3: 'ESP32S3 Dev Module', esp32c3: 'ESP32C3 Dev Module', pico: 'Raspberry Pi Pico' };
 export function openUpload() {
-  const g = store.output, d = $('upload'), board = BOARDS[store.project.board], body = d.querySelector('.body');
+  const link = disk.on && store.project.live !== false, g = link ? liveProgram() : store.output, d = $('upload'), board = BOARDS[store.project.board], body = d.querySelector('.body');
   if (!g.ok) return toast('Fix the marked nodes first. Then the code is ready to upload.');
   const wiring = store.result.flat.nodes.flatMap((n) => {
     const name = [...n.trail, n.label || n.def.title].join(' › '), pin = (id) => board.pins.find((p) => p.id === id)?.name ?? id;
     return [...(n.def.props ?? []).filter((p) => p.kind === 'pin').map((p) => [name + (p.label === 'Pin' ? '' : ` (${p.label.replace(' pin', '').toLowerCase()})`), pin(n.props[p.id])]), ...(n.def.i2c ? [[`${name} (SDA)`, pin(board.i2c[0])], [`${name} (SCL)`, pin(board.i2c[1])]] : [])];
   });
-  const usb = ['esp32s3', 'esp32c3'].includes(store.project.board) && g.code.includes('Serial.');
+  const usb = !link && board.usb && g.code.includes('Serial.');
   const core = board.family === 'esp32' ? ['Install “esp32” by Espressif Systems in the Boards Manager, version 3 or newer. Then choose ', h('b', {}, IDE_BOARD[store.project.board]), ' and your port.'] : board.family === 'rp2040' ? ['Install a Raspberry Pi Pico package in the Boards Manager. Then choose ', h('b', {}, IDE_BOARD.pico), ' and your port.'] : ['Choose ', h('b', {}, IDE_BOARD[store.project.board]), ' and your port.'];
   fill(body,
     h('ol', {},
@@ -209,9 +210,10 @@ export function openUpload() {
       h('li', {}, h('p', {}, ...core)),
       g.libraries.length > 0 && h('li', {}, h('p', {}, 'Install in the Library Manager: '), h('ul', {}, g.libraries.map((l) => h('li', {}, h('b', {}, l)))), h('p', {}, 'If it asks to install other libraries they need, choose “Install all”.')),
       usb && h('li', {}, h('p', {}, 'If your USB cable goes straight to the chip (most small S3 and C3 boards), set ', h('b', {}, 'Tools › USB CDC On Boot › Enabled'), '. Otherwise the Serial Monitor stays empty.')),
-      h('li', {}, h('p', {}, 'Press Upload.', g.code.includes('Serial.') ? ' Set the Serial Monitor to 115200 baud.' : ''))),
+      h('li', {}, h('p', {}, 'Press Upload.', store.output.code.includes('Serial.') ? ' Set the Serial Monitor to 115200 baud.' : ''), link && h('p', {}, 'Then connect the board at the top of Wirebench. If it’s connected already, Wirebench steps aside for the upload and comes back by itself.'))),
+    disk.on && h('label', { class: 'check' }, h('input', { type: 'checkbox', id: 'up-live', checked: link, onchange: (e) => { edit((p) => { p.live = e.target.checked; }); openUpload(); $('up-live').focus(); } }), h('span', {}, h('b', {}, 'Live link'), ' Adds a piece of code that shows the real values in Wirebench and lets you set outputs from here. It stays quiet until you connect.')),
     wiring.length > 0 && h('div', { class: 'wiring' }, h('h3', {}, `Connect the parts to your ${board.name}`), h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Part'), h('th', {}, 'Pin'))), h('tbody', {}, wiring.map(([a, b]) => h('tr', {}, h('td', {}, a), h('td', {}, b)))))));
-  d.showModal();
+  if (!d.open) d.showModal();
 }
 
 // ------------------------------------------------------------------ project menu

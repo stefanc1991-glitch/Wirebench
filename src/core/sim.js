@@ -2,12 +2,15 @@
 import { check } from './graph.js';
 import { valueOf } from './codegen.js';
 import { BOARDS, voltsOf } from './boards.js';
+import { handOf } from './nodes.js';
 import { TYPES, convert, f32 } from './types.js';
 
 export class Simulator {
-  /** controls: Map of node key to what the person has set on the bench (knob position, button down...). */
-  constructor(controls = new Map(), random = Math.random) {
+  /** controls: Map of node key to what the person has set on the bench (knob position, button down...).
+   *  hands: Map of node key to the value an output is set to by hand, instead of what its wire says. */
+  constructor(controls = new Map(), random = Math.random, hands = new Map()) {
     this.controls = controls;
+    this.hands = hands;
     this.random = random;
     this.now = 0;
     this.memory = new Map();
@@ -27,6 +30,7 @@ export class Simulator {
     this.adc = BOARDS[project.board].adc;
     this.volts = voltsOf(BOARDS[project.board]);
     this.pins = r.pins;
+    this.board = BOARDS[project.board];
     const levels = this.levels; this.levels = new Map();
     for (const [pin, { first, use }] of r.pins) this.levels.set(pin, levels.get(pin) ?? (use === 'digital' && first.props.active === 'low' ? 1 : 0));
     this.nodes = r.sorted.map((n) => {
@@ -53,15 +57,19 @@ export class Simulator {
     return { raw: this.levels.get(pin), max: 1 };
   }
 
+  pass(v, from, to) { return convert(v, from.t, to.t); }
+  /** An input's value, unless you set it by hand. */
+  handed(n, p, v) { return this.hands.has(n.key) && handOf(n, this.board)?.port === p.id ? this.hands.get(n.key) : v; }
+
   step(dt = 1) {
     if (!this.ok) return;
     this.now += dt;
     for (const n of this.nodes) {
       const { m } = n, i = {};
       for (const { p, f, src } of n.links) {
-        if (!f) { i[p.id] = n.fixed[p.id]; continue; }
+        if (!f) { i[p.id] = this.handed(n, p, n.fixed[p.id]); continue; }
         const v = src.out[f.port];
-        if (f.t === 'bool' && p.t === 'pulse') { i[p.id] = v && !m.was[p.id]; m.was[p.id] = v; } else i[p.id] = convert(v, f.t, p.t);
+        if (f.t === 'bool' && p.t === 'pulse') { i[p.id] = v && !m.was[p.id]; m.was[p.id] = v; } else i[p.id] = this.handed(n, p, this.pass(v, f, p));
       }
       m.in = i;
       const r = n.def.step(i, m.s, n.props, {

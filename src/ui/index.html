@@ -16,7 +16,7 @@
       <button id="view-program" type="button" aria-pressed="true">Program</button>
       <button id="view-circuit" type="button" aria-pressed="false">Circuit</button>
     </div>
-    <button id="projects-open" type="button">Projects</button>
+    <button id="projects-open" type="button" title="Projects and examples">Projects</button>
     <input id="project-name" type="text" aria-label="Project name" spellcheck="false">
     <button id="save" type="button" title="Save the program and the circuit together (Ctrl+S)">Save project</button>
     <span id="saved" role="status" hidden></span>
@@ -25,6 +25,7 @@
       <button id="undo" type="button" class="bare" aria-label="Undo" title="Undo (Ctrl+Z)"></button>
       <button id="redo" type="button" class="bare" aria-label="Redo" title="Redo (Ctrl+Y)"></button>
     </div>
+    <button id="usb" type="button" hidden></button>
     <button id="upload-open" type="button" class="main">Put on board</button>
   </div>
 
@@ -44,6 +45,7 @@
       <button id="play" type="button"></button>
       <button id="restart" type="button" class="bare" aria-label="Restart simulation" title="Start over from zero"></button>
       <span id="clock" title="Time in the simulation">0:00</span>
+      <span id="real" hidden><span id="real-text" role="status"></span> <button id="real-off" type="button">Disconnect</button></span>
     </div>
     <div id="tools" class="hud bar">
       <button id="add" type="button" title="Add a node (N)">Add node</button>
@@ -98,6 +100,7 @@
   </aside>
 </div>
 <dialog id="upload" aria-labelledby="upload-h"><header><h2 id="upload-h">Put it on your board</h2><button type="button" class="bare x" aria-label="Close"></button></header><div class="body"></div></dialog>
+<dialog id="usb-box" aria-labelledby="usb-h"><header><h2 id="usb-h">Your board on USB</h2><button type="button" class="bare x" aria-label="Close"></button></header><div class="body"></div></dialog>
 <dialog id="projects" aria-labelledby="projects-h"><header><h2 id="projects-h">Projects</h2><button type="button" class="bare x" aria-label="Close"></button></header><div class="body"></div></dialog>
 <dialog id="naming" aria-labelledby="naming-h"><header><h2 id="naming-h">Save project</h2><button type="button" class="bare x" aria-label="Close"></button></header><form class="body" method="dialog">
   <p id="naming-why"></p>

@@ -117,3 +117,12 @@ test('type rules', () => {
   assert.equal(whyNot('bool', 'pulse'), null); assert.equal(whyNot('number', 'text'), null);
   assert.ok(whyNot('pulse', 'bool')); assert.equal(whyNot('pulse', 'bool', { pulseOk: true }), null); assert.ok(whyNot('text', 'number'));
 });
+test('an output set by hand ignores its wire until you let go', () => {
+  const p = emptyProject(), hands = new Map(), sim = new Simulator(new Map(), Math.random, hands);
+  p.patches.main.nodes = [{ id: 'on', type: 'onoff', x: 0, y: 0, props: { v: true }, values: {} }, { id: 'led', type: 'led', x: 0, y: 0, props: { pin: '4', active: 'high' }, values: {} }, { id: 'arm', type: 'servo', x: 0, y: 0, props: { pin: '5' }, values: { angle: 20 } }];
+  p.patches.main.wires = [{ id: 'w', from: ['on', 'y'], to: ['led', 'on'] }];
+  sim.load(p); const look = () => { sim.step(); return [sim.memory.get('led').show.on, sim.memory.get('arm').show.angle]; };
+  assert.deepEqual(look(), [true, 20]);
+  hands.set('led', false).set('arm', 150); assert.deepEqual(look(), [false, 150]);
+  hands.clear(); assert.deepEqual(look(), [true, 20]);
+});

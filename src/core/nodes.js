@@ -1,5 +1,5 @@
 // The node library. Every node says the same thing twice: step() for the simulator, cpp() for the board.
-// tests/board.test.js runs the generated C++ on an emulated chip and checks the two agree.
+// tests/host.test.js compiles the generated C++ and checks that the two agree.
 //
 // step(i, s, p, env) -> outputs    i: inputs, s: this node's memory, p: settings, env: { now, control, show, random, adc }
 // cpp(c)                           c: see codegen.js
@@ -27,7 +27,7 @@ const maths = (title, desc, sym, run, cpp, keywords) => ({
 const out = (title, desc, keywords) => ({
   title, cat: 'Outputs', desc, keywords,
   in: [bool('on', 'On')], out: [], props: [pin('out'), choice('active', 'Turns on when the pin is', 'high', [['high', 'High'], ['low', 'Low (many C3 boards)']])],
-  bench: 'led',
+  bench: 'led', hand: { port: 'on' },
   step(i, s, p, env) { env.show({ on: i.on }); env.drive(p.pin, i.on === (p.active !== 'low') ? 1 : 0); return {}; },
   cpp(c) {
     const P = c.pin('pin'), low = c.p.active === 'low';
@@ -43,6 +43,13 @@ export const pinReads = (n) => n.type === 'mcuPin' && n.props.dir === 'read';
 /** What a node does with its pin: 'digital', 'analog' (reads), 'pwm' (writes) or 'signal' (pulses that mean nothing one by one). */
 export const pinUse = (n) => (n.type === 'mcuPin' ? (n.props.signal === 'digital' ? 'digital' : n.props.dir === 'read' ? 'analog' : 'pwm') : { button: 'digital', digitalIn: 'digital', led: 'digital', relay: 'digital', analogIn: 'analog', dimmer: 'pwm' }[n.type] ?? 'signal');
 const analogPin = (n) => n.props.signal === 'analog';
+/** The input of an output node that you can set by hand: { port } for on/off, with a range for a number. Null for other nodes. */
+export function handOf(n, board) {
+  if (n.type !== 'mcuPin') return n.def.hand ?? null;
+  if (n.props.dir !== 'write') return null;
+  const [min, max] = pinRange(n.props, voltsOf(board));
+  return analogPin(n) ? { port: 'volts', min, max, step: 0.01, unit: 'V' } : { port: 'high' };
+}
 
 export const NODES = {
   // ---------------------------------------------------------------- Microcontroller
@@ -165,7 +172,7 @@ export const NODES = {
   dimmer: {
     title: 'Dimmable LED', cat: 'Outputs', keywords: 'pwm brightness fade analog write light motor speed',
     desc: 'Sets the brightness of an LED, or the speed of a motor through a driver. 0 is off, 1 is full.',
-    in: [num('level', 'Level (0 to 1)', 0)], out: [], props: [pin('pwm')], bench: 'led',
+    in: [num('level', 'Level (0 to 1)', 0)], out: [], props: [pin('pwm')], bench: 'led', hand: { port: 'level', min: 0, max: 1, step: 0.01, unit: '' },
     step(i, s, p, env) { env.show({ on: i.level > 0, level: clamp(i.level, 0, 1) }); env.drive(p.pin, Math.trunc(f32(f32(clamp(i.level, 0, 1) * 255) + 0.5)) || 0); return {}; },
     cpp(c) {
       const P = c.pin('pin'), duty = c.duty('pin'), value = `(int)(constrain(${c.i.level}, 0.0f, 1.0f) * 255 + 0.5f)`;
@@ -177,7 +184,7 @@ export const NODES = {
   servo: {
     title: 'Servo', cat: 'Outputs', keywords: 'motor angle arm',
     desc: 'Turns a hobby servo to an angle between 0° and 180°.',
-    in: [num('angle', 'Angle (°)', 90)], out: [], props: [pin('pwm')], pinAny: 'avr', bench: 'servo',
+    in: [num('angle', 'Angle (°)', 90)], out: [], props: [pin('pwm')], pinAny: 'avr', bench: 'servo', hand: { port: 'angle', min: 0, max: 180, step: 1, unit: '°' },
     step(i, s, p, env) { env.show({ angle: Math.trunc(clamp(i.angle, 0, 180)) }); return {}; },
     cpp(c) {
       const P = c.pin('pin');
@@ -191,7 +198,7 @@ export const NODES = {
   buzzer: {
     title: 'Buzzer', cat: 'Outputs', keywords: 'sound tone beep speaker piezo alarm',
     desc: 'Plays a tone on a passive buzzer while it is on.',
-    in: [bool('on', 'On'), num('freq', 'Pitch (Hz)', 880)], out: [], props: [pin('out')], bench: 'buzzer',
+    in: [bool('on', 'On'), num('freq', 'Pitch (Hz)', 880)], out: [], props: [pin('out')], bench: 'buzzer', hand: { port: 'on' },
     step(i, s, p, env) { env.show({ on: i.on && i.freq >= 31, freq: Math.trunc(clamp(i.freq, 0, 20000)) }); return {}; },
     cpp(c) {
       const P = c.pin('pin'), at = c.global('unsigned int', 'Playing', '0'), f = c.temp('Pitch');
@@ -204,7 +211,7 @@ export const NODES = {
     title: 'LED strip', cat: 'Outputs', keywords: 'neopixel ws2812 rgb colour color bar meter onboard',
     desc: 'WS2812 / NeoPixel LEDs in one colour. “How many” lights only the first few, like a bar meter. Also works for the colour LED built into many S3 and C3 boards (set Length to 1).',
     in: [num('hue', 'Hue (0 to 360)', 120), num('level', 'Brightness (0 to 1)', 0.3), num('lit', 'How many', 8)], out: [],
-    props: [pin('out'), { id: 'count', label: 'Length', kind: 'int', v: 8, min: 1, max: 300 }], bench: 'strip',
+    props: [pin('out'), { id: 'count', label: 'Length', kind: 'int', v: 8, min: 1, max: 300 }], bench: 'strip', hand: { port: 'level', min: 0, max: 1, step: 0.01, unit: '' },
     step(i, s, p, env) { env.show({ hue: ((Math.trunc(i.hue) % 360) + 360) % 360, level: clamp(i.level, 0, 1), lit: Math.trunc(clamp(i.lit, 0, p.count)), count: p.count }); return {}; },
     cpp(c) {
       const P = c.pin('pin'), n = c.p.count;
@@ -249,10 +256,10 @@ export const NODES = {
     },
     cpp(c) {
       c.serial();
-      if (c.wired('send')) return c.loop(`if (${c.i.send}) Serial.println(${c.i.text});`);
+      if (c.wired('send')) return c.loop(`if (${c.i.send}) ${c.println(c.i.text)}`);
       const last = c.global('String', 'Shown', '"\\n"'), at = c.global('unsigned long', 'At', '0'), t = c.temp('Text');
       c.setup(`${at} = millis() - 100;`);
-      c.loop(`const String ${t} = ${c.i.text};`, `if (now - ${at} >= 100 && ${t} != ${last}) {`, `  ${at} = now;`, `  ${last} = ${t};`, `  Serial.println(${t});`, `}`);
+      c.loop(`const String ${t} = ${c.i.text};`, `if (now - ${at} >= 100 && ${t} != ${last}) {`, `  ${at} = now;`, `  ${last} = ${t};`, `  ${c.println(t)}`, `}`);
     },
   },
 

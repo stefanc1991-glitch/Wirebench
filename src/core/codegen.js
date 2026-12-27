@@ -1,6 +1,8 @@
 // Turns a project into a readable Arduino sketch.
 import { check, describe } from './graph.js';
 import { BOARDS } from './boards.js';
+import { handOf } from './nodes.js';
+import { liveHelpers, liveId } from './live.js';
 import { TYPES, convertCpp, literal, quote } from './types.js';
 
 const HELPERS = {
@@ -113,16 +115,19 @@ const camel = (s) => {
 };
 const comment = (s) => String(s).replace(/[\r\n\\]+/g, ' ');
 
-/** Returns { code, ok, problems, libraries, lines } where lines[i] is the key of the node that line i came from. */
-export function generate(project) {
+/** With live, the program also tells Wirebench its values over USB and lets it set outputs, see live.js.
+ *  Returns { code, ok, problems, libraries, lines } where lines[i] is the key of the node that line i came from. */
+export function generate(project, { live = false } = {}) {
   const result = check(project);
-  if (!result.ok) return { code: '', ok: false, problems: result.problems, libraries: [], lines: [] };
+  if (!result.ok) return { code: '', ok: false, problems: result.problems, libraries: [], lines: [], id: null };
   const board = BOARDS[project.board];
   const taken = new Set(RESERVED), includes = new Map(), helpers = [];
   const globals = [], setup = [], loop = [];
-  let serial = false;
+  const hands = [], values = []; // for the live link: keys of the nodes you can set by hand, and [what, C++] of every value
+  let serial = live;
 
   const unique = (base) => {
+    if (live && base.startsWith('live')) base = 'my' + base[0].toUpperCase() + base.slice(1); // those names belong to the live link
     let name = base;
     for (let i = 2; taken.has(name); i++) name = base + i;
     taken.add(name);
@@ -136,7 +141,7 @@ export function generate(project) {
 
   // An analog output that is also read: the program remembers what it wrote, because the pin itself only shows pulses.
   const duties = new Map();
-  for (const [pin, u] of result.pins) if (u.use === 'pwm' && (u.readers.length || u.owner?.type === 'mcuPin')) duties.set(pin, unique(`pin${pin}Duty`));
+  for (const [pin, u] of result.pins) if (u.use === 'pwm' && (live || u.readers.length || u.owner?.type === 'mcuPin')) duties.set(pin, unique(`pin${pin}Duty`));
 
   // Name every output first, so a loop can refer to a node that comes later.
   const names = new Map();
@@ -153,7 +158,7 @@ export function generate(project) {
     if (n.def.simOnly) continue;
     const mine = { g: [], s: [], l: [] }, outs = names.get(n.key);
     const cap = (s) => s[0].toUpperCase() + s.slice(1);
-    const input = {};
+    const input = {}, hand = handOf(n, board);
     for (const p of n.in) {
       const f = n.from[p.id];
       if (!f) input[p.id] = literal(valueOf(n, p), p.t);
@@ -164,6 +169,7 @@ export function generate(project) {
         mine.l.push(`const bool ${now} = rising(${names.get(f.key)[f.port]}, ${was});`);
         input[p.id] = now;
       } else input[p.id] = convertCpp(names.get(f.key)[f.port], f.t, p.t, helper);
+      if (live && p.id === hand?.port) input[p.id] = `${p.t === 'bool' ? 'liveSwitch' : 'liveLevel'}(${hands.push(n.key) - 1}, ${input[p.id]})`;
     }
     if (n.stays) for (const p of n.out) mine.g.push(`${TYPES[p.t].cpp} ${outs[p.id]} = ${p.t === 'text' ? '""' : p.t === 'number' ? '0' : 'false'};`);
     for (const p of n.def.props ?? []) if (p.kind === 'pin' && duties.has(n.props[p.id]) && result.pins.get(n.props[p.id]).owner === n) mine.g.push(`int ${duties.get(n.props[p.id])} = 0;`);
@@ -180,10 +186,17 @@ export function generate(project) {
       duty: (id) => duties.get(n.props[id]), pulled: (id) => result.pins.get(n.props[id]).pulled, shared: (id) => { const { owner } = result.pins.get(n.props[id]); return !!owner && owner !== n; },
       include: (h, lib) => includes.set(h, lib),
       setup: (...x) => mine.s.push(...x), loop: (...x) => mine.l.push(...x),
-      serial: () => { serial = true; },
+      serial: () => { serial = true; }, println: (e) => (live ? `livePrint(${e});` : `Serial.println(${e});`),
     });
+    for (const p of n.out) if (p.t !== 'pulse') values.push([`${n.key}.${p.id}:${p.t[0]}`, p.t === 'text' ? `liveText(${outs[p.id]})` : outs[p.id], p.t]);
     const title = comment([...n.trail, n.label ? `${n.label} (${n.def.title})` : n.def.title].join(' › '));
     for (const [list, lines] of [[globals, mine.g], [setup, mine.s], [loop, mine.l]]) if (lines.length) list.push({ key: n.key, title, lines });
+  }
+
+  if (live) for (const [pin, u] of result.pins) {
+    // Pins that an MCU pin node looks at are among the values already.
+    if (u.owner?.type === 'mcuPin' || u.readers.length || u.use === 'signal') continue;
+    values.push([`#${pin}`, u.use === 'pwm' ? duties.get(pin) : `${u.use === 'analog' ? 'analogRead' : 'digitalRead'}(${pin})`]);
   }
 
   const code = [], lines = [];
@@ -196,15 +209,25 @@ export function generate(project) {
   if (includes.size) { for (const h of includes.keys()) put(`#include <${h}>`); put(''); }
   for (const b of globals) { put(`// ${b.title}`, b.key); for (const l of b.lines) put(l, b.key); put(''); }
   for (const h of helpers) { put([].concat(HELPERS[h])[0]); put(''); }
+  const at = code.length;
   put('void setup() {');
   if (serial) put('Serial.begin(115200);', null, '  ');
+  if (live && board.usb) { put('#ifdef LIVE_USB'); put('LIVE_USB.begin();', null, '  '); put('#endif'); }
   for (const b of setup) for (const l of new Set(b.lines)) put(l, b.key, '  ');
   put('}'); put(''); put('void loop() {');
   put('const unsigned long now = millis();', null, '  ');
+  if (live) put('liveLink(now);', null, '  ');
   for (const b of loop) { put(''); put(`// ${b.title}`, b.key, '  '); for (const l of b.lines) put(l, b.key, '  '); }
+  if (live && values.length) { put(''); put('// Tells Wirebench the values', null, '  '); values.forEach(([, e, t], i) => put(`if (liveTurn(${i})) livePort->println(${e}${t === 'number' ? ', 4' : ''});`, null, '  ')); }
   if (board.family === 'esp32') { put(''); put('delay(1);  // lets the ESP32 do its background work', null, '  '); }
   put('}');
-  return { code: code.join('\n') + '\n', ok: true, problems: result.problems, libraries, lines, names };
+  let id = null;
+  if (live) {
+    id = liveId(code);
+    const more = liveHelpers({ id, board: project.board, hands, values: values.map(([what]) => what) }).split('\n');
+    code.splice(at, 0, ...more); lines.splice(at, 0, ...more.map(() => null));
+  }
+  return { code: code.join('\n') + '\n', ok: true, problems: result.problems, libraries, lines, names, id };
 }
 
 export function valueOf(n, p) {

@@ -21,6 +21,16 @@ en geef een naam. Het programma en het circuit gaan samen in een bestand.
 Daarna worden wijzigingen in dat project vanzelf opgeslagen.
 Een opgeslagen project open je via Projects.
 
+Je board live bekijken
+----------------------
+1. Sluit je board met een usb-kabel aan. Bovenin verschijnt "Connect COM..".
+2. Klik een keer op "Put on board", open de code in Arduino IDE en upload hem.
+   Laat "Live link" aan staan.
+3. Klik op "Connect COM..". Alle waarden komen nu van je echte board.
+   Bij Bench kun je met "Set by hand" een uitgang zelf bedienen.
+Bij een volgende upload laat Wirebench de poort even los en komt vanzelf terug.
+Staat er "in use"? Sluit dan de Serial Monitor in Arduino IDE.
+
 Virusscanner of firewall
 ------------------------
 Wirebench praat alleen met zijn eigen venster op deze computer en niet met

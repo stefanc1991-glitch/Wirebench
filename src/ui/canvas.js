@@ -1,6 +1,6 @@
 // The board you wire things up on.
 import { h, $, icon } from './dom.js';
-import { store, sim, patch, here, nodeById, look, edit, changed, goInto } from './store.js';
+import { store, live as real, shown, patch, here, nodeById, look, edit, changed, goInto } from './store.js';
 import { createNode, newId, isCustom, uses, groupNodes, NODES_BY_CAT } from '../core/library.js';
 import { TYPES, whyNot, toText } from '../core/types.js';
 import { BOARDS } from '../core/boards.js';
@@ -133,27 +133,28 @@ function drawWires() {
 
 export const show = (v, t) => (t === 'number' ? toText(v, Math.abs(v) >= 100 ? 0 : 2) : t === 'text' ? `“${v}”` : v ? 'on' : 'off');
 
-/** Called every frame while the simulation runs. */
+/** Called every frame. */
 export function renderLive() {
-  const now = sim.it.now;
+  const it = shown(), now = it.now;
   for (const l of live) {
-    const m = sim.it.memory.get(l.key);
+    const m = it.memory.get(l.key);
     if (l.plot) { plot(l, m); continue; }
-    if (!m || !sim.it.ok) { if (l.last !== '') l.el.textContent = l.last = ''; continue; }
+    if (!m || !it.ok || m.absent) { if (l.last !== '') l.el.textContent = l.last = ''; continue; }
     const s = l.t === 'pulse' ? (now - (m.pulsed?.[l.port] ?? -1e9) < 180 ? '●' : '') : show(m.out[l.port], l.t);
     if (s !== l.last) l.el.textContent = l.last = s;
   }
   for (const w of liveWires) {
-    const m = sim.it.memory.get(w.key), on = !!m && sim.it.ok && (w.t === 'pulse' ? now - (m.pulsed?.[w.port] ?? -1e9) < 180 : m.out[w.port] === true);
+    const m = it.memory.get(w.key), on = !!m && it.ok && !m.absent && (w.t === 'pulse' ? now - (m.pulsed?.[w.port] ?? -1e9) < 180 : m.out[w.port] === true);
     if (on !== w.on) { w.on = on; w.g.classList.toggle('hot', on); }
   }
 }
 const history = new Map();
 function plot(l, m) {
-  if (!m?.in) return;
+  if (!m?.in || m.absent) return;
   let d = history.get(l.key);
   if (!d) history.set(l.key, (d = []));
-  if (store.running && d.at !== sim.it.now) { d.push(m.in.x); d.at = sim.it.now; if (d.length > 240) d.shift(); }
+  const { now } = shown();
+  if ((store.running || real.it) && d.at !== now) { d.push(m.in.x); d.at = now; if (d.length > 240) d.shift(); }
   const c = l.plot, x = c.getContext('2d'), lo = Math.min(...d), hi = Math.max(...d), span = hi - lo || 1;
   x.clearRect(0, 0, c.width, c.height);
   x.strokeStyle = getComputedStyle(c).color; x.lineWidth = 3; x.beginPath();
