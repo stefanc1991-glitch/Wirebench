@@ -1,10 +1,12 @@
 # Wirebench
 
+**[Download de app voor Windows 10/11](https://github.com/stefanc1991-glitch/Wirebench/raw/download/Wirebench-windows.zip)**. Pak de hele zip uit en start `Wirebench.exe`. Installeren is niet nodig. (De groene knop “Code” geeft de broncode, niet de app.)
+
 Visual programming for Arduino-style boards. Wire nodes together, try the program in the browser with simulated parts, then upload the generated sketch with Arduino IDE 2.
 
 There are two ways to use it:
 
-- **Windows app.** Download [`Wirebench-windows.zip`](https://github.com/stefanc1991-glitch/Wirebench/releases/latest/download/Wirebench-windows.zip), extract it and start `Wirebench.exe`. It needs no installation, and projects are saved in the same folder. `LEES MIJ.txt` in the zip has the details, in Dutch.
+- **Windows app.** Download [`Wirebench-windows.zip`](https://github.com/stefanc1991-glitch/Wirebench/raw/download/Wirebench-windows.zip), extract it and start `Wirebench.exe`. It needs no installation, and projects are saved in the same folder. `LEES MIJ.txt` in the zip has the details, in Dutch.
 - **In a browser.** Open `dist/wirebench.html`. It needs no server or account, and works offline (without a connection it falls back to system fonts).
 
 ## How it works
@@ -55,5 +57,7 @@ The **Circuit** view shows how the real parts are connected. `src/core/parts.js`
 - `tests/desktop.test.js` runs the app's Python with a temporary folder and drives its window in Chrome.
 
 The core and emulator tests need toolchains, given as JSON in `CORES`: `avr` (Arduino AVR core), `libs` (folder of library checkouts), `esp32core`, `sdk` (`esp32s3`, `esp32c3`, `esp32` library folders), `xtensa` and `riscv` (compilers).
+
+The finished zip is on the `download` branch, so that the source stays small. After a new build, commit `dist/Wirebench-windows.zip` there.
 
 To add a node, add an entry to `NODES`. The random tests pick it up by themselves.
