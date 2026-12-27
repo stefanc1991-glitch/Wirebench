@@ -127,7 +127,7 @@ test('an output of the program is never tied to a supply or to another output', 
   add({ pin: '5', dir: 'write' }); assert.ok(says(p, /drives it too/)); add({ pin: '6', signal: 'analog', dir: 'write' }); assert.ok(!says(p, /drives it|straight/));
 });
 test('every program part has a place on the sheet', () => {
-  for (const [type, d] of Object.entries(NODES)) if (d.bench && d.bench !== 'serial' && type !== 'mcuPin') assert.ok(LINKS[type], type);
+  for (const [type, d] of Object.entries(NODES)) if (d.bench && !d.dial && d.bench !== 'serial' && type !== 'mcuPin') assert.ok(LINKS[type], type);
 });
 test('parts drawn from the program are correct on every board', () => {
   for (const e of EXAMPLES) for (const board of Object.keys(BOARDS)) {

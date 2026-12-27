@@ -103,7 +103,7 @@ function keys(e) {
   if (k === 'n' || k === '/') return run(() => (sheet ? openParts() : openPalette()));
   if (k === 'f') return run(sheet ? fitSheet : fit);
   const arrow = { ArrowLeft: [-10, 0], ArrowRight: [10, 0], ArrowUp: [0, -10], ArrowDown: [0, 10] }[e.key];
-  if (arrow && (sheet ? store.sheet.selected.size : store.selected.size) && (e.target === document.body || $(sheet ? 'sheet' : 'board').contains(e.target))) return run(() => act.nudge(...arrow));
+  if (arrow && !e.target.matches('input') && (sheet ? store.sheet.selected.size : store.selected.size) && (e.target === document.body || $(sheet ? 'sheet' : 'board').contains(e.target))) return run(() => act.nudge(...arrow));
   if (e.key === ' ' && !e.target.closest('button, input, summary')) run(togglePlay);
 }
 

@@ -428,3 +428,19 @@ test('toolbox: fits in a low window', async () => {
   await fresh(); await openCircuit();
   for (const [width, height] of [[1366, 640], [1280, 720], [1000, 560]]) { await page.setViewportSize({ width, height }); await page.waitForTimeout(60); const t = await page.locator('#toolbox').boundingBox(), z = await page.locator('#sheet').boundingBox(); assert.ok(t.y >= z.y && t.y + t.height <= z.y + z.height, JSON.stringify([width, height, t, z])); if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-${height}.png` }); }
 });
+test('values: new names, and a Dynamic number you slide while it runs', async () => {
+  await fresh(); const add = async (name) => { await page.keyboard.press('n'); await page.keyboard.type(name); await page.keyboard.press('Enter'); await page.waitForTimeout(60); }, wb = (f) => page.evaluate(f), slide = async (at, v) => { await at.fill(String(v)); await page.waitForTimeout(80); };
+  assert.deepEqual(await page.locator('#lib-list section', { has: page.locator('h3', { hasText: /^Values$/ }) }).locator('li').allInnerTexts(), ['Constant value', 'Dynamic number', 'True / False', 'String', 'Join text', 'Format number']);
+  await add('Dynamic number'); const here = page.locator('.node input[type=range]'), bench = page.locator('#bench-parts input[type=range]'), out = page.locator('.node .val');
+  assert.equal(await here.inputValue(), '50'); await page.click('#play'); await page.waitForTimeout(80); assert.equal(await out.innerText(), '50');
+  await slide(here, 80); assert.equal(await out.innerText(), '80'); assert.equal(await bench.inputValue(), '80');
+  const edits = await wb(() => wirebench.store.past.length), box = await here.boundingBox(); await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.down(); await page.mouse.move(box.x + box.width + 5, box.y + box.height / 2, { steps: 5 }); await page.mouse.up(); await page.waitForTimeout(80);
+  assert.equal(await out.innerText(), '100'); assert.equal(await wb(() => wirebench.store.past.length), edits, 'sliding is not an edit');
+  await page.keyboard.press('ArrowLeft'); await page.waitForTimeout(80); assert.equal(await out.innerText(), '99'); // the slider moves, the node stays
+  const set = async (id, v) => { await page.fill(id, v); await page.press(id, 'Enter'); await page.waitForTimeout(80); };
+  await set('#f-lo', '-1'); await set('#f-hi', '1'); assert.equal(await out.innerText(), '1'); await set('#f-v', '0,5'); assert.equal(await out.innerText(), '0.5');
+  await slide(bench, -0.25); assert.equal(await out.innerText(), '-0.25'); assert.equal(await here.inputValue(), '-0.25');
+  await set('#f-hi', '-2'); assert.match(await page.locator('#inspector').innerText(), /minimum has to be below/);
+  await set('#f-hi', '20'); if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT + '-dial.png' });
+  await page.click('#tab-code'); assert.match(await page.locator('#code').innerText(), /const float dynamicNumber = 0\.5f;/);
+});

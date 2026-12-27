@@ -42,6 +42,11 @@ export const pinRange = (p, volts) => [Math.min(p.lo, p.hi), Math.max(p.lo, p.hi
 export const pinReads = (n) => n.type === 'mcuPin' && n.props.dir === 'read';
 /** What a node does with its pin: 'digital', 'analog' (reads), 'pwm' (writes) or 'signal' (pulses that mean nothing one by one). */
 export const pinUse = (n) => (n.type === 'mcuPin' ? (n.props.signal === 'digital' ? 'digital' : n.props.dir === 'read' ? 'analog' : 'pwm') : { button: 'digital', digitalIn: 'digital', led: 'digital', relay: 'digital', analogIn: 'analog', dimmer: 'pwm' }[n.type] ?? 'signal');
+/** The slider of a Dynamic number, usable whatever was filled in. */
+export function dialOf(p) {
+  const lo = Math.min(p.lo, p.hi), hi = Math.max(p.lo, p.hi), span = hi - lo, auto = 10 ** Math.min(0, Math.floor(Math.log10(span || 1) + 1e-9) - 2);
+  return { lo, hi, v: clamp(p.v, lo, hi), step: Math.abs(p.step) || Number(auto.toPrecision(1)) };
+}
 const analogPin = (n) => n.props.signal === 'analog';
 /** The input of an output node that you can set by hand: { port } for on/off, with a range for a number. Null for other nodes. */
 export function handOf(n, board) {
@@ -264,11 +269,19 @@ export const NODES = {
   },
 
   // ---------------------------------------------------------------- Values
-  number: { title: 'Number', cat: 'Values', keywords: 'constant value', desc: 'A fixed number to use in several places.', in: [], out: [num('y', 'Value')], props: [{ id: 'v', label: 'Value', kind: 'number', v: 1 }], sub: (n) => toText(n.props.v, 4),
+  number: { title: 'Constant value', cat: 'Values', keywords: 'number fixed', desc: 'A fixed number to use in several places.', in: [], out: [num('y', 'Value')], props: [{ id: 'v', label: 'Value', kind: 'number', v: 1 }], sub: (n) => toText(n.props.v, 4),
     step: (i, s, p) => ({ y: f32(p.v) }), cpp: (c) => c.out('y', c.lit(c.p.v, 'number')) },
-  onoff: { title: 'On / off', cat: 'Values', keywords: 'constant boolean true false', desc: 'A fixed on or off.', in: [], out: [bool('y', 'Value')], props: [{ id: 'v', label: 'Value', kind: 'bool', v: true }], sub: (n) => (n.props.v ? 'On' : 'Off'),
+  dynamic: {
+    title: 'Dynamic number', cat: 'Values', keywords: 'slider variable tune adjust range min max value', desc: 'A number you change with a slider while the program runs, in the simulation or on a connected board. Without Wirebench the board uses the start value.',
+    in: [], out: [num('y', 'Value')], bench: 'dial', dial: true, extra: 42,
+    props: [{ id: 'lo', label: 'Minimum', kind: 'number', v: 0 }, { id: 'hi', label: 'Maximum', kind: 'number', v: 100 }, { id: 'v', label: 'Start value', kind: 'number', v: 50 }, { id: 'step', label: 'Step (0 = automatic)', kind: 'number', v: 0 }],
+    warn: (n) => (n.props.lo >= n.props.hi ? 'The minimum has to be below the maximum.' : n.props.v < n.props.lo || n.props.v > n.props.hi ? 'The start value is outside the minimum and maximum.' : null),
+    step(i, s, p, env) { const { lo, hi, v } = dialOf(p); return { y: f32(clamp(env.control(v), lo, hi)) }; },
+    cpp: (c) => c.out('y', c.byHand(c.lit(dialOf(c.p).v, 'number'))),
+  },
+  onoff: { title: 'True / False', cat: 'Values', keywords: 'constant boolean on off', desc: 'A fixed true (on) or false (off).', in: [], out: [bool('y', 'Value')], props: [{ id: 'v', label: 'Value', kind: 'bool', v: true }], sub: (n) => (n.props.v ? 'True' : 'False'),
     step: (i, s, p) => ({ y: !!p.v }), cpp: (c) => c.out('y', c.lit(c.p.v, 'bool')) },
-  words: { title: 'Text', cat: 'Values', keywords: 'constant string', desc: 'A fixed piece of text.', in: [], out: [text('y', 'Text')], props: [{ id: 'v', label: 'Text', kind: 'text', v: 'Hello' }], sub: (n) => `“${n.props.v}”`,
+  words: { title: 'String', codeName: 'string value', cat: 'Values', keywords: 'constant text words', desc: 'A fixed piece of text.', in: [], out: [text('y', 'Text')], props: [{ id: 'v', label: 'Text', kind: 'text', v: 'Hello' }], sub: (n) => `“${n.props.v}”`,
     step: (i, s, p) => ({ y: String(p.v) }), cpp: (c) => c.out('y', c.lit(c.p.v, 'text')) },
   join: { title: 'Join text', cat: 'Values', keywords: 'concat append string label', desc: 'Puts pieces of text together, such as “Temp: ” and a number.', in: [text('a', 'First', 'Temp: '), text('b', 'Second'), text('c', 'Third')], out: [text('y', 'Text')],
     step: (i) => ({ y: i.a + i.b + i.c }), cpp: (c) => c.out('y', ['a', 'b', 'c'].map((k) => c.i[k]).filter((e) => e !== 'String("")').join(' + ') || 'String("")') },
@@ -373,7 +386,7 @@ export const NODES = {
   },
   wave: {
     title: 'Wave', cat: 'Time', keywords: 'sine breathe pulse oscillator lfo', desc: 'A value that glides up and down, like breathing.', in: [num('t', 'Seconds per wave', 2), num('lo', 'Lowest', 0), num('hi', 'Highest', 1)], out: [num('y', 'Value')],
-    step(i, s, p, env) { const len = Math.max(1, ms(i.t)); return { y: f32(i.lo + f32(i.hi - i.lo) * f32(0.5 - 0.5 * f32(Math.cos(f32(f32((env.now % len) / len) * 6.2831853))))) }; },
+    step(i, s, p, env) { const len = Math.max(1, ms(i.t)); const part = f32(0.5 - 0.5 * f32(Math.cos(f32(f32((env.now % len) / len) * f32(6.2831853))))); return { y: f32(i.lo + f32(f32(i.hi - i.lo) * part)) }; },
     cpp(c) { c.helper('wave'); c.out('y', `wave(${c.i.t}, ${c.i.lo}, ${c.i.hi}, now)`); },
   },
   delay: {

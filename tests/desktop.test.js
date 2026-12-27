@@ -261,3 +261,11 @@ test('usb: a board without the live link says what to do, and its text still arr
   assert.ok(!await page.locator('#up-live').isChecked()); await page.click('#up-copy'); assert.doesNotMatch(await page.evaluate(() => navigator.clipboard.readText()), /liveLink/);
   await page.check('#up-live'); await page.click('#up-copy'); assert.match(await page.evaluate(() => navigator.clipboard.readText()), /liveLink\(now\);/);
 });
+test('usb: a Dynamic number slides on the board too', async (t) => {
+  await openLamp({ patches: { main: { id: 'main', name: 'Main', nodes: [{ id: 'dyn', type: 'dynamic', x: 40, y: 40, props: { lo: 0, hi: 3.3, v: 1.1, step: 0 }, values: {} }, { ...LAMP.patches.main.nodes.at(-1), x: 400, y: 40 }], wires: [{ id: 'w', from: ['dyn', 'y'], to: ['dim', 'volts'] }] } } });
+  const slider = page.locator('.node input[type=range]'); await slider.fill('3'); plugIn(t, await project());
+  await usbSays('Connect COM5'); await page.click('#usb'); await usbSays('COM5 live');
+  await until(async () => await value('dyn') === '1.1' && await slider.inputValue() === '1.1', 'start value'); // the board leads
+  await slider.fill('2.2'); await until(async () => await value('dyn') === '2.2' && await value('dim', 1) === '2.2', 'the board follows'); assert.equal(await page.locator('#bench-parts input[type=range]').first().inputValue(), '2.2');
+  await page.click('#real-off'); await usbSays('Connect COM5'); await until(async () => await slider.inputValue() === '3', 'the simulation is as you left it');
+});

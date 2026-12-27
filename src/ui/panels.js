@@ -92,7 +92,10 @@ export function renderInspector() {
   const node = nodeById([...store.selected][0]), info = look(node);
   if (!info) return box.replaceChildren(h('header', {}, h('h2', {}, 'Unknown node')), h('div', { class: 'acts' }, h('button', { type: 'button', onclick: actions.remove }, 'Delete')));
   const id = node.id, own = isCustom(node.type) && store.project.patches[node.type.slice(6)];
-  const setProp = (k, v, merge) => edit(() => { nodeById(id).props[k] = v; }, merge);
+  const setProp = (k, v, merge) => {
+    if (info.def?.dial && k === 'v') store.controls.delete(here().key + id); // a new start value also moves the slider
+    edit(() => { nodeById(id).props[k] = v; }, merge);
+  };
   const row = (label, input, fid) => h('label', { class: 'field', for: fid }, h('span', {}, label), input);
   const fields = [];
   if (own) fields.push(row('Name', h('input', { type: 'text', id: 'type-name', 'data-fid': 'type-name', value: own.name, onchange: (e) => edit((p) => { p.patches[own.id].name = e.target.value.trim() || 'My node'; }) }), 'type-name'));

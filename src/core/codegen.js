@@ -147,7 +147,7 @@ export function generate(project, { live = false } = {}) {
   const names = new Map();
   for (const n of result.sorted) {
     if (n.def.simOnly) continue;
-    n.base = unique(camel(n.label) || camel(n.def.title) || 'node');
+    n.base = unique(camel(n.label) || camel(n.def.codeName ?? n.def.title) || 'node');
     n.stays = n.def.breaks || n.def.global;
     const outs = {};
     for (const p of n.out) outs[p.id] = n.out.length === 1 ? n.base : unique(n.base + camel(p.label.replace(/\(.*?\)/g, '')).replace(/^./, (x) => x.toUpperCase()));
@@ -179,6 +179,7 @@ export function generate(project, { live = false } = {}) {
       wired: (id) => !!n.from[id],
       o: (id) => outs[id],
       out: (id, e) => outs[id] && mine.l.push(n.stays ? `${outs[id]} = ${e};` : `const ${TYPES[n.out.find((p) => p.id === id).t].cpp} ${outs[id]} = ${e};`),
+      byHand: (e) => (live ? `liveLevel(${hands.push(n.key) - 1}, ${e})` : e),
       global: (type, suffix, init) => { const v = unique(n.base + suffix); mine.g.push(`${type} ${v} = ${init};`); return v; },
       object: (suffix, make) => { const v = unique(n.base + suffix); mine.g.push(make(v)); return v; },
       temp: (suffix) => unique(n.base + suffix),

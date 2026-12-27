@@ -3,6 +3,7 @@ import { h, $, icon } from './dom.js';
 import { store, sim, live, shown, reveal } from './store.js';
 import { usb, sendHands } from './usb.js';
 import { BOARDS } from '../core/boards.js';
+import { dial } from './dial.js';
 import { handOf } from '../core/nodes.js';
 import { toText } from '../core/types.js';
 
@@ -29,6 +30,7 @@ const WIDGETS = {
     const v = { temp: 21, hum: 45, ...store.controls.get(n.key) }, id = 'bench-' + n.key.replace(/\W/g, '-'), put = (k) => (x) => { v[k] = x; set(n.key, { ...v }); };
     return { wide: true, el: h('div', {}, range(id + 't', 'Temperature', v.temp, { min: -10, max: 50, step: 0.5, unit: '°C' }, put('temp')), range(id + 'h', 'Humidity', v.hum, { min: 0, max: 100, step: 1, unit: '%' }, put('hum'))) };
   },
+  dial: (n) => ({ wide: true, ...dial(n.key, n.props, 'bench-' + n.key.replace(/\W/g, '-'), name(n)) }),
   led: () => {
     const el = h('div', { class: 'led' }, h('i'));
     return { el, show: (s) => el.style.setProperty('--on', s ? String(s.level === undefined ? +s.on : Math.sqrt(s.level)) : '0') };
@@ -91,11 +93,11 @@ function tone(s) {
 
 export function renderBench() {
   const nodes = store.result.flat.nodes.filter((n) => n.def.bench && n.def.bench !== 'serial');
-  const sig = JSON.stringify([store.project.board, nodes.map((n) => [n.key, n.type, name(n), n.props]), !!live.it && live.it.hello.id, [...store.hands.keys()]]);
+  const sig = JSON.stringify([store.project.board, nodes.map((n) => [n.key, n.type, name(n), n.props]), !!live.it && live.it.hello.id, nodes.filter((n) => !n.def.dial && store.hands.has(n.key)).map((n) => n.key)]);
   if (sig !== signature) {
     signature = sig;
-    const moves = (n) => n.def.cat === 'Inputs' || yours(n);
-    parts = nodes.map((n) => ({ n, w: live.it && moves(n) && n.type !== 'mcuPin' ? reading(n) : WIDGETS[n.def.bench](n) }));
+    const moves = (n) => n.def.cat === 'Inputs' || n.def.dial || yours(n);
+    parts = nodes.map((n) => ({ n, w: live.it && moves(n) && n.type !== 'mcuPin' && !n.def.dial ? reading(n) : WIDGETS[n.def.bench](n) }));
     const card = ({ n, w }) => {
       const pins = n.def.i2c ? BOARDS[store.project.board].i2c.map(pinName).join(' and ') : (n.def.props ?? []).filter((p) => p.kind === 'pin').map((p) => pinName(n.props[p.id])).join(' and ');
       return h('li', { class: w.wide ? 'wide' : '' }, h('button', { class: 'name', type: 'button', title: 'Show on the board', onclick: () => reveal(n.key) }, h('b', {}, name(n)), h('small', {}, pins)), w.el, byHand(n));

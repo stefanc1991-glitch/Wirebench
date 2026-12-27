@@ -1,5 +1,6 @@
 // The board you wire things up on.
 import { h, $, icon } from './dom.js';
+import { dial } from './dial.js';
 import { store, live as real, shown, patch, here, nodeById, look, edit, changed, goInto } from './store.js';
 import { createNode, newId, isCustom, uses, groupNodes, NODES_BY_CAT } from '../core/library.js';
 import { TYPES, whyNot, toText } from '../core/types.js';
@@ -84,7 +85,8 @@ function nodeEl(node, info, g, wired, problem) {
   if (isNote) { el.append(h('p', {}, node.props.v)); return el; }
   el.append(h('header', {}, h('b', { title: node.label ? `${node.label} (${info.title})` : info.title }, title), problem?.level === 'warn' && h('span', { class: 'tip', title: problem.msg }, '!'), pins.length > 0 && h('span', { class: 'pins', title: 'Pin' }, pins.join(' · ')), info.custom && icon('open')));
   if (info.sub) el.append(h('div', { class: 'sub', title: info.sub }, info.sub));
-  if (info.def?.extra) { const c = h('canvas', { width: (W - 16) * 2, height: 104 }); el.append(h('div', { class: 'extra' }, c)); live.push({ plot: c, key, data: [], from: node.id }); }
+  if (info.def?.dial) { const d = dial(key, node.props, 'dial-' + key.replace(/\W/g, '-'), title); el.append(h('div', { class: 'extra' }, d.el)); live.push({ dial: d, key }); }
+  else if (info.def?.extra) { const c = h('canvas', { width: (W - 16) * 2, height: 104 }); el.append(h('div', { class: 'extra' }, c)); live.push({ plot: c, key, data: [], from: node.id }); }
   for (const p of info.out) {
     const val = h('span', { class: 'val' });
     el.append(h('div', { class: 'row out' }, val, h('span', { class: 'lab' }, p.label), portEl(node.id, p, 'out')));
@@ -138,6 +140,7 @@ export function renderLive() {
   const it = shown(), now = it.now;
   for (const l of live) {
     const m = it.memory.get(l.key);
+    if (l.dial) { l.dial.show(); continue; }
     if (l.plot) { plot(l, m); continue; }
     if (!m || !it.ok || m.absent) { if (l.last !== '') l.el.textContent = l.last = ''; continue; }
     const s = l.t === 'pulse' ? (now - (m.pulsed?.[l.port] ?? -1e9) < 180 ? '●' : '') : show(m.out[l.port], l.t);
