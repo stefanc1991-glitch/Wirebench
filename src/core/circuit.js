@@ -1,7 +1,8 @@
 // The circuit sheet: parts, wires between pins, what is connected to what, and whether it matches the program.
-import { PARTS, boardPart, otherBoard, namedShape } from './parts.js';
+import { PARTS, boardPart, otherBoard, namedShape, blockShape } from './parts.js';
 import { BOARDS, pinCan } from './boards.js';
 import { flatten, newId, createNode, capFor, refitPins } from './graph.js';
+import { settleBlocks, withContents } from './blocks.js';
 
 export const emptyCircuit = () => ({ parts: [], wires: [] });
 export const circuitOf = (project) => (project.circuit ??= emptyCircuit());
@@ -19,7 +20,7 @@ const turn = (part, d) => { if (part.flip) d = FLIP[d]; for (let i = 0; i < (par
 export function describePart(project, part) {
   const base = Object.hasOwn(PARTS, part.type) && PARTS[part.type];
   if (!base) return null;
-  const def = base.board ? boardPart(project.board) : base.mcu ? otherBoard(part.props.model) : base.named ? { ...base, ...namedShape(base, part.props) } : base;
+  const def = base.board ? boardPart(project.board) : base.mcu ? otherBoard(part.props.model) : base.block ? { ...base, ...blockShape(part) } : base.named ? { ...base, ...namedShape(base, part.props) } : base;
   const pins = def.pins.map((p) => { const [x, y] = place(part, p.x, p.y); return { ...p, x, y, d: turn(part, p.d) }; });
   const [a, b] = [place(part, def.bounds[0], def.bounds[1]), place(part, def.bounds[2], def.bounds[3])];
   return { ...def, type: part.type, props: def.props ?? [], pins, bounds: [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])] };
@@ -45,7 +46,7 @@ export function setRef(project, id, text) {
 export function createPart(project, type, x, y, extra = {}) {
   const def = type === 'board' ? boardPart(project.board) : PARTS[type];
   const props = Object.fromEntries((def.props ?? []).map((p) => [p.id, p.v]));
-  const part = { id: newId('c'), type, x, y, rot: 0, flip: false, ...extra, props: { ...props, ...extra.props } };
+  const part = { id: newId('c'), type, x, y, rot: 0, flip: false, ...(type === 'block' && { w: 320, h: 220, pins: [] }), ...extra, props: { ...props, ...extra.props } };
   const ref = part.ref || freeRef(project, type);
   if (ref) part.ref = ref;
   return part;
@@ -67,13 +68,14 @@ export function linkProgram(project, id) {
 }
 export function unlinkProgram(project) { const b = programBoard(project); if (b) toOther(project, b); }
 
-/** Drop wires whose pins are gone, and doubles. */
+/** Drop wires whose pins are gone, and doubles. Parts get the block they lie in. */
 export function tidyCircuit(project) {
   if (!project.circuit) return;
-  const c = project.circuit, pins = new Map(c.parts.map((p) => [p.id, new Set(describePart(project, p).pins.map((q) => q.id))])), seen = new Set();
+  settleBlocks(project);
+  const c = project.circuit, pins = new Map(c.parts.map((p) => [p.id, new Map(describePart(project, p).pins.map((q) => [q.id, q.inner ?? q.id]))])), seen = new Set();
   c.wires = c.wires.filter((w) => {
     const key = [w.from.join('|'), w.to.join('|')].sort().join('>');
-    if (!pins.get(w.from[0])?.has(w.from[1]) || !pins.get(w.to[0])?.has(w.to[1]) || w.from.join('|') === w.to.join('|') || seen.has(key)) return false;
+    if (!pins.get(w.from[0])?.has(w.from[1]) || !pins.get(w.to[0])?.has(w.to[1]) || (w.from[0] === w.to[0] && pins.get(w.from[0]).get(w.from[1]) === pins.get(w.to[0]).get(w.to[1])) || seen.has(key)) return false;
     return seen.add(key);
   });
 }
@@ -95,8 +97,9 @@ export function eraseWires(project, ids) {
   const used = new Set(c.wires.flatMap((w) => [w.from[0], w.to[0]]));
   c.parts = c.parts.filter((p) => p.type !== 'junction' || used.has(p.id) || !had.has(p.id));
 }
-/** Removes parts with their wires. Removing a corner makes its two wires one again. */
+/** Removes parts with their wires, and a block with everything in it. Removing a corner makes its two wires one again. */
 export function eraseParts(project, ids) {
+  ids = withContents(project, ids);
   const c = circuitOf(project), touches = (w, id) => w.from[0] === id || w.to[0] === id;
   for (const p of c.parts) {
     if (!ids.has(p.id) || p.type !== 'junction') continue;
@@ -117,7 +120,7 @@ export function wayOut(project, part, [id, pin]) {
     if (tag) [part.x, part.y] = [q.x + (dx || (dy ? 0 : 1)) * far, q.y + dy * far];
     else [part.x, part.y] = dy === up || !dx ? [q.x + (dy === -up ? 20 : 0), q.y + up * (dy === -up ? 20 : far)] : [q.x + dx * far, q.y + up * 20];
     const b = describePart(project, part).bounds;
-    if (!others.some((p) => { const a = describePart(project, p).bounds; return p.type !== 'junction' && a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]; })) return;
+    if (!others.some((p) => { const a = describePart(project, p).bounds; return p.type !== 'junction' && p.type !== 'block' && a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]; })) return;
   }
 }
 
@@ -129,7 +132,12 @@ export function parseCircuit(project) {
   const parts = c.parts.filter((p) => p && okId(p.id) && !seen.has(p.id) && seen.add(p.id) && Object.hasOwn(PARTS, p.type)).map((p) => {
     const q = { id: p.id, type: p.type, x: Number(p.x) || 0, y: Number(p.y) || 0, rot: ((Math.trunc(Number(p.rot)) || 0) % 4 + 4) % 4, flip: !!p.flip, props: {} };
     for (const d of PARTS[p.type].props ?? []) { const v = p.props?.[d.id]; q.props[d.id] = v === undefined || (d.options && !d.options.some(([o]) => o === v)) ? d.v : String(v); }
-    for (const k of ['ref', 'label', 'node']) if (p[k] !== undefined) q[k] = String(p[k]);
+    for (const k of ['ref', 'label', 'node', 'in']) if (p[k] !== undefined) q[k] = String(p[k]);
+    if (p.type === 'block') {
+      const ids = new Set(), size = (v, d) => Math.min(20000, Math.max(80, Math.round((Number(v) || d) / 10) * 10));
+      Object.assign(q, { rot: 0, flip: false, w: size(p.w, 320), h: size(p.h, 220) });
+      q.pins = (Array.isArray(p.pins) ? p.pins : []).filter((x) => x && /^p\d+$/.test(x.id) && !ids.has(x.id) && ids.add(x.id)).map((x) => ({ id: x.id, name: String(x.name ?? '').slice(0, 14) || x.id, dir: x.dir === 'out' ? 'out' : 'in', ...(Number.isFinite(x.at) && { at: Math.round(x.at / 10) * 10 }) }));
+    }
     return q;
   });
   for (const extra of parts.filter((p) => p.type === 'board').slice(1)) toOther(project, extra);
@@ -147,6 +155,7 @@ export function nets(project) {
   const info = new Map(parts.map((p) => [p.id, describePart(project, p)])), byId = new Map(parts.map((p) => [p.id, p]));
   for (const p of parts) for (const q of info.get(p.id).pins) {
     const k = add(`${p.id}|${q.id}`), d = info.get(p.id);
+    if (q.inner) join(k, `${p.id}|${q.inner}`); // both ends of a block's pin
     if (d.rail) join(k, 'rail:' + d.rail);
     if (d.tag) join(k, 'tag:' + p.props.value.trim());
     if (p.type === 'board' && q.k === 'rail') join(k, 'rail:' + q.name);
@@ -166,7 +175,7 @@ export function nets(project) {
   for (const g of list) {
     g.rails.sort((a, b) => (a === 'VCC') - (b === 'VCC')); // VCC tied to 5 V is called 5 V
     const gpio = g.pins.find((p) => p.pin.gpio);
-    g.wired = g.pins.filter((p) => !p.info.plain).length > 1 || (g.rails.length > 0 && g.pins.some((p) => !p.info.plain && p.part.type !== 'board'));
+    g.wired = g.pins.filter((p) => !p.info.plain && !p.pin.inner).length > 1 || (g.rails.length > 0 && g.pins.some((p) => !p.info.plain && p.part.type !== 'board'));
     g.name = g.rails[0] ?? g.tags[0] ?? (gpio ? `Pin ${gpio.pin.name}` : null) ?? (g.wired ? `Wire ${++n}` : '');
   }
   return { list, info, netOf: (part, pin) => (up.has(`${part}|${pin}`) ? groups.get(find(`${part}|${pin}`)) : null) };
@@ -234,13 +243,13 @@ export function checkCircuit(project, flat = flatten(project)) {
   const wired = new Set(circuitOf(project).wires.flatMap((w) => [w.from[0], w.to[0]]));
 
   for (const g of all.list) {
-    const rails = new Set(g.rails), first = g.pins.find((p) => !p.info.plain && p.part.type !== 'board') ?? g.pins.find((p) => p.part.type !== 'board') ?? g.pins[0];
+    const rails = new Set(g.rails), first = g.pins.find((p) => !p.info.plain && !p.info.block && p.part.type !== 'board') ?? g.pins.find((p) => p.part.type !== 'board') ?? g.pins[0];
     if (rails.has('GND') && SUPPLY.some((r) => rails.has(r))) say('error', first.part, `Short circuit: ${SUPPLY.find((r) => rails.has(r))} is connected straight to ground.`);
     else if (rails.has('3V3') && rails.has('5V')) say('error', first.part, '3.3 V and 5 V are connected to each other.');
     const gpios = g.pins.filter((p) => p.pin.gpio);
     if (low && rails.has('5V') && gpios.length) say('error', gpios[0].part, `Pin ${gpios[0].pin.name} is connected to 5 V, but this board’s pins can take 3.3 V at most.`);
     // Only things that use power hang on VCC, so nothing can be feeding it.
-    if (rails.size === 1 && rails.has('VCC') && g.pins.some((p) => p.pin.k === 'power') && g.pins.every((p) => p.info.plain || p.pin.k === 'power' || ['resistor', 'capacitor', 'elco', 'led'].includes(p.part.type))) say('warn', g.pins.find((p) => p.part.type === 'vcc').part, 'Nothing gives power to VCC yet. Connect one VCC symbol to a battery, to 5 V or to 3.3 V.');
+    if (rails.size === 1 && rails.has('VCC') && g.pins.some((p) => p.pin.k === 'power') && g.pins.every((p) => p.info.plain || p.info.block || p.pin.k === 'power' || ['resistor', 'capacitor', 'elco', 'led'].includes(p.part.type))) say('warn', g.pins.find((p) => p.part.type === 'vcc').part, 'Nothing gives power to VCC yet. Connect one VCC symbol to a battery, to 5 V or to 3.3 V.');
     const drivers = g.pins.filter((p) => p.pin.k === 'out');
     if (drivers.length > 1) say('error', drivers[1].part, `Two outputs are connected to each other: ${called(drivers[0].part)} and ${called(drivers[1].part)}.`);
     if (low && gpios.length) for (const { part, pin } of g.pins) {
@@ -250,6 +259,8 @@ export function checkCircuit(project, flat = flatten(project)) {
     }
     if (gpios.length && !g.rails.length) for (const { part } of g.pins) if (part.type === 'motor') say('error', part, 'A motor draws too much current for a board pin. Use a motor driver or a MOSFET.');
   }
+  // A pin of a block passes a connection on, but is nothing to be connected to by itself.
+  const loose = (g) => !g.rails.length && g.pins.filter((p) => !p.info.block).length < 2;
   for (const p of parts) {
     const d = all.info.get(p.id);
     if (p.type === 'led') {
@@ -259,9 +270,9 @@ export function checkCircuit(project, flat = flatten(project)) {
     }
     if (p.type === 'ips154' && all.netOf(p.id, 'VCC').rails.includes('5V')) say('error', p, 'This display is made for 3.3 V. Connect VCC to 3.3 V, not to 5 V.');
     if (p.type === 'mcu' && wired.has(p.id)) {
-      if (!d.pins.some((q) => q.k === 'gnd' && (all.netOf(p.id, q.id).pins.length > 1 || all.netOf(p.id, q.id).rails.length))) say('warn', p, 'Connect GND too. Boards that share signals need the same ground.');
+      if (!d.pins.some((q) => q.k === 'gnd' && !loose(all.netOf(p.id, q.id)))) say('warn', p, 'Connect GND too. Boards that share signals need the same ground.');
     } else if (d.box && p.type !== 'board' && wired.has(p.id)) {
-      const bare = d.pins.filter((q) => (q.k === 'power' || q.k === 'gnd') && all.netOf(p.id, q.id).pins.length < 2 && !all.netOf(p.id, q.id).rails.length);
+      const bare = d.pins.filter((q) => (q.k === 'power' || q.k === 'gnd') && loose(all.netOf(p.id, q.id)));
       if (bare.length) say('warn', p, `${[...new Set(bare.map((q) => q.name))].join(' and ')} ${bare.length > 1 ? 'aren’t' : 'isn’t'} connected yet.`);
     }
     if (!p.node) continue;
@@ -387,7 +398,7 @@ export function partsList(project) {
   const rows = new Map();
   for (const p of circuitOf(project).parts) {
     const d = describePart(project, p);
-    if (d.plain) continue;
+    if (d.plain || d.block) continue;
     const value = p.type === 'led' ? p.props.value : p.props.value ?? '', key = p.type + '|' + value;
     if (!rows.has(key)) rows.set(key, { title: d.title, value, refs: [], ids: [] });
     rows.get(key).refs.push(p.ref ?? ''); rows.get(key).ids.push(p.id);

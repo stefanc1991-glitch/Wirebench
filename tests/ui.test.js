@@ -223,6 +223,58 @@ test('circuit: turn, mirror, label, own chip, connect without dragging, lists', 
   await page.click('#tab-nets'); assert.match(await page.locator('#pane-list').innerText(), /IC1 VCC/);
   await page.click('#copy-parts'); assert.match(await page.evaluate(() => navigator.clipboard.readText()), /1 x Capacitor, 100 nF \(C1\)/);
 });
+test('circuit blocks: draw a box, put parts in it, move, connect, copy and delete it', async () => {
+  await fresh(); await openCircuit(); const parts = async () => (await sheet()).parts, of = async (type) => (await parts()).find((p) => p.type === type), at = (x, y) => page.evaluate(([a, b]) => { const r = document.getElementById('sheet').getBoundingClientRect(), t = new DOMMatrix(getComputedStyle(document.getElementById('sheet-svg')).transform); return [r.left + t.e + a * t.a, r.top + t.f + b * t.a]; }, [x, y]);
+  const box = async (id) => { const p = (await parts()).find((q) => q.id === id); return [p.x, p.y, p.w, p.h]; };
+  await page.keyboard.press('b'); await page.mouse.move(520, 200); await page.mouse.down(); await page.mouse.move(700, 400); await page.mouse.move(920, 520); await page.mouse.up(); await page.waitForTimeout(80);
+  const k = await of('block'); assert.equal(k.ref, 'CB1'); assert.equal(await page.getAttribute('#tool-select', 'aria-pressed'), 'true');
+  await page.fill('#p-label', 'Lamp'); await page.press('#p-label', 'Enter'); await page.waitForTimeout(60); assert.match(await page.textContent('#sheet-svg'), /CB1\s+Lamp/);
+  await page.click('#add-in'); await page.waitForTimeout(60); await page.keyboard.type('SIG'); await page.keyboard.press('Enter'); await page.waitForTimeout(60); await page.click('#add-out'); await page.waitForTimeout(60); assert.deepEqual((await of('block')).pins.map((p) => [p.name, p.dir]), [['SIG', 'in'], ['OUT1', 'out']]);
+  // parts dropped in the box are in it, and so are parts picked from the list while it is selected
+  await libDrop('Resistor', 680, 300); assert.equal((await of('resistor')).in, k.id);
+  await page.click('#sheet-add'); await page.keyboard.type('led'); await page.keyboard.press('Enter'); await page.waitForTimeout(60); assert.equal((await of('led')).in, k.id);
+  await libDrop('ESP32-S3 DevKit', 380, 600); assert.equal((await of('board')).in, undefined);
+  const pinAt = (part, pin) => page.locator(`.pin[data-part="${part}"][data-pin="${pin}"]`), r = await of('resistor'), b = await of('board');
+  await drag(pinAt(k.id, 'p1i'), pinAt(r.id, 'A')); await drag(pinAt(b.id, '4'), pinAt(k.id, 'p1')); assert.equal((await sheet()).wires.length, 2);
+  assert.equal(await page.evaluate(([r, b]) => { const n = wirebench.store.sheet.result.nets; return n.netOf(r, 'A') === n.netOf(b, '4'); }, [r.id, b.id]), true);
+  // the empty inside takes hold of the box, and everything goes along in one undo step
+  const s = await of('led'), [x, y] = await at(k.x + 30, k.y + k.h - 20); await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x + 40, y - 30); await page.mouse.move(x + 100, y - 50); await page.mouse.up(); await page.waitForTimeout(80);
+  const moved = await of('block'), d = [moved.x - k.x, moved.y - k.y]; assert.ok(d[0] > 50 && d[1] < -20); for (const [t, was] of [['resistor', r], ['led', s]]) { const n = await of(t); assert.deepEqual([n.x - was.x, n.y - was.y], d, t); }
+  assert.deepEqual([(await of('board')).x, (await of('board')).y], [b.x, b.y]);
+  await page.keyboard.press('Control+z'); await page.waitForTimeout(60); assert.deepEqual(await box(k.id), [k.x, k.y, k.w, k.h]); assert.equal((await of('led')).x, s.x);
+  // a corner makes it larger, the parts stay
+  await page.locator('.block .head').click(); await drag(page.locator('.size.se'), [1010, 600]); const big = await box(k.id); assert.deepEqual(big.slice(0, 2), [k.x, k.y]); assert.ok(big[2] > k.w && big[3] > k.h); assert.equal((await of('led')).x, s.x);
+  await page.click('#fit-block'); await page.waitForTimeout(60); assert.ok((await box(k.id))[2] < big[2]); await page.keyboard.press('Control+z'); await page.waitForTimeout(60);
+  const low = await page.locator('.slide').first().boundingBox(), y1 = await page.locator('.slide').last().boundingBox(); await drag(page.locator('.slide').first(), [low.x + 10, low.y + 70]); assert.equal(typeof (await of('block')).pins[0].at, 'number'); assert.ok((await page.locator('.slide').first().boundingBox()).y > low.y + 40); assert.equal((await page.locator('.slide').last().boundingBox()).y, y1.y);
+  // the eraser leaves the box alone
+  await useTool('Eraser'); await page.mouse.click(...await at(k.x + 30, k.y + k.h - 20)); await page.waitForTimeout(60); assert.equal((await parts()).length, 4); await page.keyboard.press('s');
+  await page.locator('.block .head').click(); await page.keyboard.press('Control+d'); await page.waitForTimeout(80);
+  const all = await parts(), copy = all.find((p) => p.ref === 'CB2'); assert.equal(all.length, 7); assert.equal(all.filter((p) => p.in === copy.id).length, 2); assert.equal(all.filter((p) => p.in === k.id).length, 2); assert.equal((await sheet()).wires.length, 3); assert.ok(copy.x >= k.x + big[2]);
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+  assert.match(await page.locator('#sheet-inspector').innerText(), /Delete with 2 parts/); await page.keyboard.press('Delete'); await page.waitForTimeout(60); assert.equal((await parts()).length, 4);
+  const now = await sheet(); await page.reload(); await page.waitForTimeout(100); assert.deepEqual(await sheet(), now);
+  // out of the box again
+  await drag(page.locator(`.part[data-id="${s.id}"] .grab`), await at(k.x - 60, k.y - 20)); assert.equal((await of('led')).in, undefined);
+  assert.deepEqual((await issues()).filter((x) => /isn’t|short/i.test(x)), []);
+});
+test('circuit blocks: make one from chosen parts, and take it apart', async () => {
+  await example('Blink'); await openCircuit(); await page.click('#sheet-empty-bring'); await page.waitForTimeout(80); const before = await issues();
+  await page.evaluate(() => { const s = wirebench.store.sheet; s.selected = new Set(wirebench.store.project.circuit.parts.filter((p) => p.type !== 'board').map((p) => p.id)); });
+  await page.keyboard.press('Control+g'); await page.waitForTimeout(80); const c = await sheet(), k = c.parts.find((p) => p.type === 'block');
+  assert.equal(k.pins.length, 1); assert.equal(c.parts.filter((p) => p.in === k.id).length, c.parts.length - 2); assert.deepEqual(await issues(), before);
+  if (process.env.SHOT2) await page.screenshot({ path: process.env.SHOT2 });
+  await page.click('#ungroup'); await page.waitForTimeout(60); assert.ok(!(await sheet()).parts.some((p) => p.type === 'block' || p.in)); assert.deepEqual(await issues(), before);
+});
+test('labels: input points at the pin, output away from it', async () => {
+  await fresh(); await openCircuit(); await page.click('#sheet-add'); await page.keyboard.type('resistor'); await page.keyboard.press('Enter'); await page.waitForTimeout(60);
+  assert.ok(!await page.locator('#label-dir').isVisible()); await page.keyboard.press('l'); assert.ok(await page.locator('#label-dir').isVisible()); assert.equal(await page.getAttribute('#label-in', 'aria-pressed'), 'true');
+  const last = async () => (await sheet()).parts.at(-1), tip = (id) => page.evaluate((id) => { const p = wirebench.store.project.circuit.parts.find((x) => x.id === id), xs = document.querySelector(`.part[data-id="${id}"] .body`).getAttribute('d').startsWith(`M${p.x} ${p.y}l`); return xs; }, id);
+  await press(await pin('resistor', 'B')); await page.waitForTimeout(60); const a = await last(); assert.equal(a.props.dir, 'in'); assert.equal(await tip(a.id), true);
+  await page.click('#label-out'); await press(await pin('resistor', 'A')); await page.waitForTimeout(60); const b = await last(); assert.equal(b.props.dir, 'out'); assert.equal(await tip(b.id), false);
+  if (process.env.SHOT3) await page.screenshot({ path: process.env.SHOT3 });
+  await page.selectOption('#p-dir', 'in'); await page.waitForTimeout(60); assert.equal(await tip(b.id), true);
+  await page.keyboard.press('Escape'); await page.keyboard.press('s'); assert.ok(!await page.locator('#label-dir').isVisible());
+});
 test('circuit: designators count up from the lowest free number and can be changed', async () => {
   await fresh(); await openCircuit(); const refs = async () => (await sheet()).parts.map((p) => p.ref);
   const add = async (name) => { await page.click('#sheet-add'); await page.keyboard.type(name); await page.keyboard.press('Enter'); await page.waitForTimeout(60); };
@@ -304,8 +356,8 @@ test('toolbox: ground, supply and name tags land beside the pin and are connecte
 });
 test('toolbox: every tool has the key that is shown on it', async () => {
   await fresh(); await openCircuit();
-  assert.deepEqual(await page.$$eval('#toolbox button', (b) => b.map((x) => [x.querySelector('span').textContent, x.querySelector('kbd').textContent])), [['Select', 'S'], ['Wire', 'W'], ['Eraser', 'E'], ['Ground', 'G'], ['3.3 V', '3'], ['5 V', '5'], ['VCC', 'V'], ['Label', 'L']]);
-  for (const [key, id] of Object.entries({ w: 'wire', e: 'erase', g: 'gnd', 3: 'v33', 5: 'v5', v: 'vcc', l: 'tag', s: 'select' })) { await page.keyboard.press(key); assert.equal(await page.getAttribute('#tool-' + id, 'aria-pressed'), 'true', key); assert.equal(await page.locator('#toolbox [aria-pressed=true]').count(), 1); }
+  assert.deepEqual(await page.$$eval('#toolbox > button', (b) => b.map((x) => [x.querySelector('span').textContent, x.querySelector('kbd').textContent])), [['Select', 'S'], ['Wire', 'W'], ['Eraser', 'E'], ['Block', 'B'], ['Ground', 'G'], ['3.3 V', '3'], ['5 V', '5'], ['VCC', 'V'], ['Label', 'L']]);
+  for (const [key, id] of Object.entries({ w: 'wire', e: 'erase', b: 'block', g: 'gnd', 3: 'v33', 5: 'v5', v: 'vcc', l: 'tag', s: 'select' })) { await page.keyboard.press(key); assert.equal(await page.getAttribute('#tool-' + id, 'aria-pressed'), 'true', key); assert.equal(await page.locator('#toolbox > [aria-pressed=true]').count(), 1); }
 });
 test('toolbox: can be moved, stays in sight, and keys in a field are just letters', async () => {
   await fresh(); await openCircuit(); await libDrop('Resistor', 600, 300);

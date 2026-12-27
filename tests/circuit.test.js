@@ -6,6 +6,7 @@ import { emptyProject, flatten, parseProject, refitPins, groupNodes, check, crea
 import { BOARDS } from '../src/core/boards.js';
 import { NODES } from '../src/core/nodes.js';
 import { EXAMPLES } from '../src/core/examples.js';
+import { settleBlocks, withContents, groupIntoBlock, ungroupBlock, addBlockPin, removeBlockPin, fitBlock } from '../src/core/blocks.js';
 import { routeAll } from '../src/core/route.js';
 
 const sheet = (parts, wires, board = 'esp32s3') => {
@@ -22,7 +23,7 @@ test('every part is complete, with pins on the grid', () => {
   for (const [type, d] of Object.entries(PARTS)) {
     assert.ok(d.title && d.desc && PART_CATEGORIES.includes(d.cat), type);
     const info = describePart(p, createPart(p, type, 0, 0));
-    assert.ok(info.pins.length, type);
+    assert.ok(info.pins.length || type === 'block', type);
     assert.equal(new Set(info.pins.map((q) => q.id)).size, info.pins.length, type);
     for (const q of info.pins) assert.ok(q.x % 10 === 0 && q.y % 10 === 0, `${type}.${q.id} ${q.x},${q.y}`);
   }
@@ -73,6 +74,43 @@ test('designators: the lowest free number, IC for chips and boards, and changed 
   assert.equal(setRef(p, 'b', 'IC 7'), true); assert.equal(setRef(p, 'a', 'ic7'), false); assert.equal(refs(), 'IC1 IC7 R1 IC3 IC4 M1');
   assert.equal(createPart(p, 'timer', 0, 0).ref, 'IC2'); assert.equal(setRef(p, 'b', ''), true); assert.equal(refs(), 'IC1 IC2 R1 IC3 IC4 M1');
   assert.equal(createPart(p, 'gnd', 0, 0).ref, undefined);
+});
+test('circuit blocks: what lies in the box belongs to it', () => {
+  const p = sheet([['a', 'block', { w: 400, h: 300 }], ['r', 'resistor', { x: 100, y: 100 }], ['l', 'led', { x: 900, y: 100 }], ['s', 'block', { x: 200, y: 150, w: 160, h: 100 }], ['c', 'capacitor', { x: 280, y: 200 }]], []), part = (id) => circuitOf(p).parts.find((x) => x.id === id);
+  const homes = () => { settleBlocks(p); return ['r', 'l', 's', 'c'].map((x) => part(x).in); };
+  assert.deepEqual(homes(), ['a', undefined, 'a', 's']); assert.deepEqual([...withContents(p, ['a'])].sort(), ['a', 'c', 'r', 's']); assert.deepEqual([...withContents(p, ['s'])].sort(), ['c', 's']);
+  // another block dragged over it doesn't steal parts, but does take loose ones
+  const b = createPart(p, 'block', 250, 100, { id: 'b' }); circuitOf(p).parts.push(b); assert.equal(b.ref, 'CB3'); assert.deepEqual(homes(), ['a', undefined, 'a', 's']);
+  Object.assign(b, { x: 800, y: 0 }); assert.deepEqual(homes(), ['a', 'b', 'a', 's']);
+  Object.assign(b, { x: 250, y: 100 }); Object.assign(part('l'), { x: 350, y: 200 }); homes(); assert.equal(part('l').in, 'b'); assert.equal(part('s').in, 'a');
+  fitBlock(p, 's'); assert.ok(part('s').x <= 240 && part('s').x + part('s').w >= 320);
+  const back = parseProject(JSON.stringify(p)); assert.deepEqual(back.circuit, JSON.parse(JSON.stringify(p.circuit)));
+});
+test('circuit blocks: a pin connects inside and outside, and the checks look through it', () => {
+  const p = sheet([['k', 'block'], ['b', 'board'], ['l', 'led'], ['g', 'gnd'], ['s', 'servo']], []), k = circuitOf(p).parts[0], wire = (a, b) => circuitOf(p).wires.push({ id: 'w' + circuitOf(p).wires.length, from: a.split('.'), to: b.split('.') });
+  const i = addBlockPin(p, 'k', 'in'), o = addBlockPin(p, 'k', 'out'), i2 = addBlockPin(p, 'k', 'in'); assert.deepEqual([i, o, i2].map((x) => x.name), ['IN1', 'OUT1', 'IN2']);
+  const d = describePart(p, k); assert.ok(d.pins.every((q) => q.x % 10 === 0 && q.y % 10 === 0)); assert.equal(d.pins.length, 6); assert.ok(d.pins.find((q) => q.id === 'p1').x < d.bounds[0]); assert.ok(d.pins.find((q) => q.id === 'p2').x > d.bounds[2]);
+  const high = () => describePart(p, k).pins.filter((q) => q.dir === 'in').map((q) => q.y); i.at = 100; i2.at = 100; assert.deepEqual(high(), [100, 80]); i.at = 5000; delete i2.at; assert.deepEqual(high(), [210, 150]); delete i.at; assert.deepEqual(high(), [70, 150]);
+  for (let n = 0; n < 15; n++) addBlockPin(p, 'k', 'in').at = 90; const ys = high().sort((a, b) => a - b); assert.ok(ys.every((y, n) => !n || y - ys[n - 1] >= 20), ys.join()); k.pins.length = 3;
+  wire('b.4', 'k.p1'); wire('k.p1i', 'l.A'); wire('l.K', 'g.1');
+  const n = nets(p); assert.equal(n.netOf('l', 'A'), n.netOf('b', '4')); assert.ok(says(p, /no resistor/));
+  wire('k.p2i', 's.5V'); assert.ok(says(p, /5V/), 'a pin with nothing outside gives no power');
+  wire('k.p1', 'k.p1i'); tidyCircuit(p); assert.equal(circuitOf(p).wires.length, 4, 'a pin isn’t wired to itself');
+  removeBlockPin(p, 'k', 'p1'); assert.equal(circuitOf(p).wires.length, 2); assert.ok(!partsList(p).some((r) => /block/.test(r.title)));
+});
+test('circuit blocks: grouping and ungrouping never changes what is connected', () => {
+  const same = (p, ids) => { const n = nets(p), pins = ids.flatMap((id) => n.info.get(id).pins.map((q) => [id, q.id])), k = new Map(); return pins.map((e) => { const g = n.netOf(...e); if (!k.has(g)) k.set(g, k.size); return k.get(g); }).join(' '); };
+  for (const e of EXAMPLES) {
+    const p = structuredClone(e.project); addFromProgram(p); tidyCircuit(p);
+    const c = () => circuitOf(p), ids = c().parts.map((x) => x.id), rest = c().parts.filter((x) => x.type !== 'board'), before = same(p, ids), problems = checkCircuit(p).problems;
+    for (const pick of [rest, rest.slice(0, 3), rest.filter((_, i) => i % 3 === 0), rest.slice(-1), [...c().parts]]) {
+      const k = groupIntoBlock(p, new Set(pick.map((x) => x.id)));
+      assert.ok(pick.every((x) => x.in === k.id), e.name); assert.equal(same(p, ids), before, e.name); assert.deepEqual(checkCircuit(p).problems, problems, e.name);
+      const inside = withContents(p, [k.id]); assert.ok(c().wires.every((w) => inside.has(w.from[0]) === inside.has(w.to[0]) || [w.from, w.to].some(([a, b]) => a === k.id && !b.endsWith('i'))), 'wires leave through pins');
+      const inner = groupIntoBlock(p, new Set([pick[0].id])); assert.equal(inner.in, k.id); assert.equal(same(p, ids), before); ungroupBlock(p, inner.id);
+      ungroupBlock(p, k.id); assert.equal(same(p, ids), before, e.name); assert.ok(c().parts.every((x) => !x.in && x.type !== 'block'));
+    }
+  }
 });
 test('display and clock modules: pins as on the module, and 3.3 V advice', () => {
   const names = (t) => PARTS[t].pins.map((p) => p.name).join(' ');

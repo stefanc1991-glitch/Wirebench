@@ -78,7 +78,7 @@ aside{background:var(--panel);overflow:auto;overscroll-behavior:contain}
 .problems{right:14px;top:12px;max-width:min(330px,calc(100% - 28px));background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 2px 8px #0002}
 .problems summary{padding:8px 14px;font-weight:600;cursor:pointer}.problems.error summary{color:var(--bad)}.problems.warn summary{color:var(--warn)}
 .problems ul{max-height:220px;overflow:auto;padding:0 6px 6px}.problems li button{white-space:normal;text-align:left;display:block;width:100%;border:0;font-weight:400;padding:6px 8px}
-.empty{inset:0;margin:auto;width:min(340px,86%);height:max-content;text-align:center;font-size:17px}.empty .acts{justify-content:center;margin-top:16px}
+.empty{inset:0;margin:auto;width:min(340px,86%);height:max-content;text-align:center;font-size:17px}#sheet[data-tool=block] .empty{display:none}.empty .acts{justify-content:center;margin-top:16px}
 .palette{position:absolute;width:300px;z-index:8;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px;box-shadow:0 10px 30px #0004;cursor:default}
 .palette ul{max-height:264px;overflow:auto;margin-top:6px}.palette li{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:7px 10px;border-radius:5px;cursor:pointer;font-weight:500}.palette li[aria-selected=true]{background:var(--ink);color:var(--panel)}.palette small{opacity:.7;font-size:13px}.palette .none{font-weight:400;color:var(--dim)}
 
@@ -133,7 +133,7 @@ background-color:var(--paper);background-image:linear-gradient(light-dark(#e6e9e
 #wire-drag{pointer-events:none}#wire-drag path{stroke:var(--pick);stroke-width:3;stroke-dasharray:7 6}
 .flag circle{fill:var(--pulse);stroke:none}#sheet-svg .flag text{fill:#171b1a;stroke:none;font-weight:700}.part.error .flag circle{fill:var(--bool)}#sheet-svg .part.error .flag text{fill:#fff}
 /* The toolbox stays inside the sheet, wherever it was dragged and however small the window gets. */
-#toolbox{z-index:7;--x:14px;--y:62px;left:min(var(--x),100% - 74px);top:min(var(--y),100% - 426px);width:66px;padding:0 4px 4px;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 2px 8px #0002}
+#toolbox{z-index:7;--x:14px;--y:62px;left:min(var(--x),100% - 74px);top:min(var(--y),100% - 472px);width:66px;padding:0 4px 4px;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 2px 8px #0002}
 #toolbox-grip{height:16px;cursor:grab;touch-action:none;background:linear-gradient(var(--line) 0 0) center/24px 4px no-repeat}#toolbox-grip:active{cursor:grabbing}
 #toolbox button{display:grid;justify-items:center;gap:1px;width:100%;min-height:46px;padding:4px 0;border-color:transparent;background:none;font-size:12.5px;font-weight:500;line-height:1.2}#toolbox button:hover{background:var(--soft)}#toolbox button[aria-pressed=true]{background:var(--ink);color:var(--panel)}#toolbox button{position:relative}#toolbox kbd{position:absolute;top:3px;right:4px;font:600 10.5px/1 Barlow,system-ui,sans-serif;color:var(--dim)}#toolbox [aria-pressed=true] kbd{color:inherit}#toolbox [data-tool=gnd]{margin-top:9px}#toolbox [data-tool=gnd]::before{content:"";position:absolute;inset:-6px 6px auto;border-top:1px solid var(--line)}
 #sheet:not([data-tool=select],[data-tool=erase]),#sheet:not([data-tool=select],[data-tool=erase]) :is(.part,.net .hit,.pin){cursor:crosshair}
@@ -142,6 +142,12 @@ background-color:var(--paper);background-image:linear-gradient(light-dark(#e6e9e
 /* A corner is only a bend, so its dot shows when you need to grab it. */
 .corner .solid,.corner .pin .end{opacity:0}.corner:is(:hover,.sel,:focus-visible) .solid{opacity:1}
 #wire-drag circle{fill:var(--pick);stroke:none}
+#label-dir{position:absolute;left:calc(100% + 6px);bottom:0;width:84px;padding:4px;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 2px 8px #0002}#label-dir.left{left:auto;right:calc(100% + 6px)}#label-dir[hidden]{display:none}#label-dir button{min-height:42px}#toolbox #label-dir span{display:block}
+/* A circuit block is a box under the parts. */
+.block .frame{fill:light-dark(#2f6db51a,#7db4ff1c);stroke:light-dark(#2f6db5,#7db4ff);stroke-width:2}.block:focus-visible .frame{stroke:var(--pick)}.block.sel .frame{stroke:var(--pick);stroke-width:3}.block.over .frame{stroke-width:4;fill:light-dark(#2f6db530,#7db4ff33)}
+.ports :is(.arrow,text){pointer-events:none}.ports .slide{fill:transparent;stroke:none;cursor:ns-resize}.ports .slide:hover+.arrow{stroke:var(--pick);fill:var(--pick)}#sheet:not([data-tool=select]) .slide{display:none}
+.size{fill:var(--paper);stroke:var(--pick);stroke-width:2}.size.nw,.size.se{cursor:nwse-resize}.size.ne,.size.sw{cursor:nesw-resize}#sheet:not([data-tool=select]) .size{display:none}#wire-drag rect{stroke:var(--pick);stroke-width:2;stroke-dasharray:7 6}
+.ports-edit{margin-top:12px}.ports-edit h3{font-size:inherit;font-weight:600}.pin-row{display:grid;grid-template-columns:96px minmax(0,1fr) 36px;gap:8px;align-items:center;margin-top:6px}.inspector .ports-edit .acts{margin-top:8px}
 #bring{left:14px;top:12px;box-shadow:0 2px 8px #0002}
 .issue{margin:6px 0;font-weight:500}.issue.error{color:var(--bad)}.issue.warn{color:var(--warn)}.issue button{display:flex;margin-top:7px;min-height:34px;color:var(--ink)}
 .inspector details{margin-top:12px}.inspector summary{font-weight:600;cursor:pointer;min-height:30px}.inspector td{padding:5px 8px 5px 0;vertical-align:top}.inspector td:first-child{font-weight:600;width:76px}.inspector td:last-child{font-weight:400;width:auto;overflow-wrap:anywhere}.ends li{padding:4px 0;border-top:1px solid var(--line)}
@@ -155,6 +161,6 @@ button.name{display:block;text-align:left;border:0;background:none;padding:0;min
 #top{flex-wrap:wrap;gap:6px;padding:8px 12px}#views{order:4;flex:1 1 100%}#views button{flex:1}#project-name{order:5;flex:1 1 110px;width:0}#board-pick{order:6;margin:0;flex:1 1 130px}#board-pick span{display:none}#board-select{width:100%}h1{font-size:19px;margin-right:auto}
 .inspector{max-height:62%}input:not([type=checkbox],[type=range]),select,textarea{font-size:16px}
 }
-@media(max-width:780px){#toolbox{width:92px;left:min(var(--x),100% - 100px);top:min(var(--y),100% - 186px);display:grid;grid-template-columns:1fr 1fr}#toolbox-grip{grid-column:1/-1}#toolbox :is(span,kbd){display:none}#toolbox button{min-height:38px;align-content:center}#toolbox [data-tool=gnd]{margin:0}#toolbox [data-tool=gnd]::before{display:none}}
+@media(max-width:780px){#toolbox{width:92px;left:min(var(--x),100% - 100px);top:min(var(--y),100% - 224px);display:grid;grid-template-columns:1fr 1fr}#toolbox-grip{grid-column:1/-1}#toolbox :is(span,kbd){display:none}#toolbox button{min-height:38px;align-content:center}#toolbox [data-tool=gnd]{margin:0}#toolbox [data-tool=gnd]::before{display:none}}
 @media(max-width:480px){#projects-open{font-size:0;gap:0;width:40px;padding:0}#zoom-in,#zoom-out,#sheet-in,#sheet-out{display:none}#clock{display:none}#upload-open{padding:0 10px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}

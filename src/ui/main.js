@@ -86,7 +86,7 @@ function keys(e) {
   if (mod && k === 'y') return run(redo);
   if (mod && k === 'a') return run(act.selectAll);
   if (mod && k === 'd') return run(act.duplicate);
-  if (mod && k === 'g') return run(sheet ? () => {} : actions.group);
+  if (mod && k === 'g') return run(act.group);
   if (getSelection()?.toString()) return;
   if (mod && k === 'c') return void act.copy();
   if (mod && k === 'x') { if (act.copy()) act.remove(); return; }

@@ -4,12 +4,13 @@ const STUB = 10;
 
 const GAP = 5; // keep this far from a part's body
 /** leads: [{ p, q, net }], the short lines from pins to their part, which other wires shouldn't cover.
- *  ends: [{ a: { x, y, d }, b: { x, y, d }, net }], boxes: [[x0, y0, x1, y1]]. Returns a list of points for each. */
+ *  ends: [{ a: { x, y, d }, b: { x, y, d }, net, walls }], with walls the boxes only this wire goes around. boxes: [[x0, y0, x1, y1]]. Returns a list of points for each. */
 export function routeAll(ends, boxes, leads = []) {
   const lanes = [...leads];
-  boxes = boxes.map((r) => [r[0] - GAP, r[1] - GAP, r[2] + GAP, r[3] + GAP]);
-  return ends.map(({ a, b, net }) => {
-    const pts = best(a, b, net, boxes, lanes);
+  const wide = (l) => l.map((r) => [r[0] - GAP, r[1] - GAP, r[2] + GAP, r[3] + GAP]);
+  boxes = wide(boxes);
+  return ends.map(({ a, b, net, walls }) => {
+    const pts = best(a, b, net, walls?.length ? [...boxes, ...wide(walls)] : boxes, lanes);
     for (let i = 1; i < pts.length; i++) lanes.push({ p: pts[i - 1], q: pts[i], net });
     return pts;
   });

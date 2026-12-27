@@ -65,12 +65,13 @@ export function otherBoard(board) {
 export const PARTS = {
   board: { title: 'Board with the program', cat: 'Modules', board: true, desc: 'The board your program runs on.' },
   mcu: { title: 'Microcontroller board', cat: 'Modules', mcu: true, desc: 'A microcontroller board.', props: [{ id: 'model', label: 'Board', kind: 'choice', v: 'esp32s3', options: Object.entries(BOARDS).map(([id, b]) => [id, b.name]) }] },
+  block: { title: 'Circuit block', cat: 'Circuit blocks', ref: 'CB', block: true, keywords: 'group box frame module function ic', desc: 'A box for parts that do one job together. Place parts in it and they move along with it. Give it pins to connect it to the rest.', pins: [], draw: [], bounds: [0, 0, 320, 220] },
   gnd: rail('Ground', 'GND', 'Ground, 0 V. All ground symbols are connected to each other and to the board’s GND, without drawing a wire.', 'u', [['path', 'M0 0V12M-13 12H13M-8 17H8M-3 22H3']], [-13, 0, 13, 22]),
   v33: rail('3.3 V', '3V3', 'The 3.3 V supply. All 3.3 V symbols are connected to each other and to the board’s 3V3 pin.', 'd', [['path', 'M0 0V-12M-11-12H11']], [-14, -30, 14, 0]),
   v5: rail('5 V', '5V', 'The 5 V supply. All 5 V symbols are connected to each other and to the board’s 5V pin.', 'd', [['path', 'M0 0V-12M-11-12H11']], [-14, -30, 14, 0]),
   vcc: rail('VCC', 'VCC', 'A supply of your own, such as a battery or an adapter. All VCC symbols are connected to each other, but not to the board: connect one of them to where the power comes from.', 'd', [['path', 'M0 0V-12M-11-12H11']], [-14, -30, 14, 0]),
   battery: { title: 'Battery', cat: 'Power', ref: 'BT', desc: 'A battery or other supply.', keywords: 'supply lipo adapter', pins: [P('+', -40, 0, 'l'), P('−', 40, 0, 'r')], draw: [['path', 'M-40 0H-5M-5-16V16M5-8V8M5 0H40M-20-16v8M-24-12h8']], bounds: [-26, -18, 12, 18], props: [val('3.7 V')] },
-  tag: { title: 'Label', cat: 'Power', keywords: 'net name tag connect', desc: 'Two labels with the same name are connected, without a long wire between them.', pins: [P('1', 0, 0, 'l')], draw: [], tag: true, bounds: [0, -11, 70, 11], plain: true, props: [{ id: 'value', label: 'Name', kind: 'text', v: 'SIGNAL' }] },
+  tag: { title: 'Label', cat: 'Power', keywords: 'net name tag connect', desc: 'Two labels with the same name are connected, without a long wire between them.', pins: [P('1', 0, 0, 'l')], draw: [], tag: true, bounds: [0, -11, 70, 11], plain: true, props: [{ id: 'value', label: 'Name', kind: 'text', v: 'SIGNAL' }, { id: 'dir', label: 'Direction', kind: 'choice', v: 'in', options: [['in', 'Input'], ['out', 'Output']] }] },
   junction: { title: 'Junction', cat: 'Power', keywords: 'node dot split corner', desc: 'A point where wires meet. Also handy as a corner to lead a wire around something.', pins: [P('1', 0, 0, '')], draw: [['dot', 0, 0, 4.5]], bounds: [-7, -7, 7, 7], plain: true },
 
   resistor: { title: 'Resistor', cat: 'Basic parts', ref: 'R', desc: 'Limits current or divides a voltage.', keywords: 'ohm pull-up', pins: two(), draw: [['path', RES]], bounds: [-22, -9, 22, 9], props: [val('10 kΩ')] },
@@ -128,10 +129,33 @@ export const PARTS = {
   motor: { title: 'DC motor', cat: 'Modules', ref: 'M', desc: 'Needs a driver or a transistor. Never connect it straight to a board pin.', pins: two('1', '2'), draw: [['path', 'M-40 0H-18M18 0H40M-8 8V-8L0 3L8-8V8'], ['circle', 0, 0, 18]], bounds: [-18, -18, 18, 18] },
   levelshift: module('Level shifter', 'Connects 5 V signals to a 3.3 V board. LV is the 3.3 V side, HV the 5 V side.', box([['LV', 'power'], 'LV1', 'LV2', 'LV3', 'LV4', 'GND'], [['HV', 'power'], 'HV1', 'HV2', 'HV3', 'HV4', 'GND']), { keywords: 'logic converter 5v 3.3v' }),
 };
-export const PART_CATEGORIES = ['Power', 'Basic parts', 'Semiconductors', 'Logic gates', 'Chips', 'Modules'];
+export const PART_CATEGORIES = ['Circuit blocks', 'Power', 'Basic parts', 'Semiconductors', 'Logic gates', 'Chips', 'Modules'];
 const MCUS = ['esp32s3', 'esp32c3', ...Object.keys(BOARDS).filter((b) => !['esp32s3', 'esp32c3'].includes(b))].map((id) => ({ type: 'mcu:' + id, title: BOARDS[id].name, desc: 'A microcontroller board. Your program can be linked to it.', cat: 'Modules', keywords: 'mcu microcontroller board arduino esp32 ' + id }));
 /** What you can pick from. Each board has its own entry, 'mcu:' with the board's id. */
 export const PART_LIST = PART_CATEGORIES.flatMap((cat) => [...(cat === 'Modules' ? MCUS : []), ...Object.entries(PARTS).filter(([, d]) => d.cat === cat && !d.board && !d.mcu).map(([type, d]) => ({ type, title: d.title, desc: d.desc, cat, keywords: d.keywords }))]);
+
+/** Heights for the pins on one side: where they were put (at), or else spread out, and never closer than 20. */
+function pinHeights(side, h) {
+  const spread = side.map((_, i) => Math.round((h * (i + 1)) / (side.length + 1) / 10) * 10), out = [];
+  const free = (y) => y >= 20 && y <= h - 10 && !out.some((o) => o !== undefined && Math.abs(o - y) < 20);
+  for (const fixed of [true, false]) for (const [i, p] of side.entries()) {
+    if ((p.at !== undefined) !== fixed) continue;
+    const want = fixed ? Math.max(20, Math.min(h - 10, p.at)) : spread[i];
+    for (let k = 0; out[i] === undefined; k += 10) { if (k > h) return spread; out[i] = [want - k, want + k].find(free); }
+  }
+  return out;
+}
+/** A circuit block: its corner is at (0, 0). Inputs are on the left and outputs on the right. */
+export function blockShape({ w, h, pins }) {
+  const sides = ['in', 'out'].map((dir) => pins.filter((p) => p.dir === dir));
+  w = Math.max(120, w); h = Math.max(80, h, (Math.max(...sides.map((s) => s.length)) + 1) * 20);
+  const heights = sides.map((s) => pinHeights(s, h));
+  const both = sides.flatMap((side, right) => side.flatMap(({ id, name, dir }, i) => {
+    const y = heights[right][i], edge = right ? w : 0, out = right ? 1 : -1;
+    return [{ id, name, dir, x: edge + 20 * out, y, d: right ? 'r' : 'l' }, { id: id + 'i', name, inner: id, x: edge - 20 * out, y, d: right ? 'l' : 'r' }];
+  }));
+  return { pins: both, bounds: [0, 0, w, h] };
+}
 
 const split = (s) => String(s ?? '').split(',').map((x) => x.trim().slice(0, 14)).filter(Boolean).slice(0, 40);
 /** Chips whose pins you type yourself. Pins are known by place, so renaming one keeps its wires. */

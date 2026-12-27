@@ -4,6 +4,7 @@ import { store, sim, edit, changed, reveal, revealPart, setView } from './store.
 import { newId } from '../core/graph.js';
 import { PART_LIST, PARTS } from '../core/parts.js';
 import { circuitOf, createPart, describePart, addFromProgram, addToProgram, nodeTypesFor, linkedNode, hardware, setNodePin, partsList, LINKS, wireRun, eraseWires, eraseParts, linkProgram, unlinkProgram, setRef } from '../core/circuit.js';
+import { blocksOf, blockAround, withContents, fitBlock, addBlockPin, removeBlockPin, groupIntoBlock, ungroupBlock } from '../core/blocks.js';
 import { BOARDS } from '../core/boards.js';
 import { NODES } from '../core/nodes.js';
 import { routeAll } from '../core/route.js';
@@ -16,7 +17,7 @@ const GRID = 10;
 export const snap = (v) => Math.round(v / GRID) * GRID;
 const NET_COLORS = ['var(--n1)', 'var(--n2)', 'var(--n3)', 'var(--n4)', 'var(--n5)', 'var(--n6)'];
 const RAIL_COLORS = { GND: 'var(--ink)', '3V3': 'var(--v33)', '5V': 'var(--v5)', VCC: 'var(--vcc)' };
-let vp, surface, svg, dragWire = null, lights = [], tab = 'parts';
+let vp, surface, svg, dragWire = null, lights = [], tab = 'parts', target = null;
 
 const circuit = () => circuitOf(store.project);
 export const partById = (id) => circuit().parts.find((p) => p.id === id);
@@ -32,7 +33,7 @@ export function initSheet() {
   surface.addEventListener('dblclick', (e) => {
     if (e.target.closest('.hud, .palette, .pin') || surface.dataset.tool !== 'select') return;
     const wire = e.target.closest('.net'), part = e.target.closest('.part');
-    if (part) { $('sheet-inspector').querySelector('input')?.focus(); return; }
+    if (part && !e.target.closest('.frame')) { $('sheet-inspector').querySelector('input')?.focus(); return; }
     if (wire) { const at = vp.toLocal(e.clientX, e.clientY); edit(() => splitWire(wire.dataset.wire, at)); return; }
     openParts(e.clientX, e.clientY);
   });
@@ -47,7 +48,7 @@ export function fitSheet() {
   vp.fitBox(all.length ? [0, 1, 2, 3].map((i) => (i < 2 ? Math.min : Math.max)(...all.map((b) => b[i]))) : null, 1.3, 70);
 }
 export const zoomSheet = (k) => vp.zoom(k);
-export function showPart(id) { const p = partById(id); if (p) vp.center(p.x, p.y); }
+export function showPart(id) { const p = partById(id); if (!p) return; const b = info(p).bounds; vp.center((b[0] + b[2]) / 2, (b[1] + b[3]) / 2); }
 
 // ------------------------------------------------------------------ drawing
 export function renderSheet() {
@@ -59,10 +60,13 @@ export function renderSheet() {
   let k = 0;
   const colors = new Map(all.list.filter((g) => g.wired || g.pins.length > 1).map((g) => [g.id, g.rails.length ? RAIL_COLORS[g.rails[0]] : NET_COLORS[k++ % NET_COLORS.length]]));
   const at = (e) => live.get(e[0]).pins.find((p) => p.id === e[1]);
+  // A wire goes around a block unless one of its ends is inside.
+  const blocks = parts.filter((p) => p.type === 'block'), inBox = (q, r) => q.x > r[0] && q.x < r[2] && q.y > r[1] && q.y < r[3];
   const drawn = wires.map((w) => ({ w, a: at(w.from), b: at(w.to), net: all.netOf(...w.from)?.id })).filter((x) => x.a && x.b);
+  for (const x of drawn) x.walls = blocks.map((p) => live.get(p.id).bounds).filter((r) => !inBox(x.a, r) && !inBox(x.b, r));
   // Short, straight wires first: they have the least room to move.
   const order = [...drawn].sort((x, y) => Math.abs(x.a.x - x.b.x) + Math.abs(x.a.y - x.b.y) - Math.abs(y.a.x - y.b.x) - Math.abs(y.a.y - y.b.y));
-  const boxes = parts.filter((p) => p.type !== 'junction').flatMap((p) => { // parts, and the text beside upright ones
+  const boxes = parts.filter((p) => p.type !== 'junction' && p.type !== 'block').flatMap((p) => { // parts, and the text beside upright ones
     const d = live.get(p.id), b = d.bounds;
     if (d.plain || !isUpright(d)) return [b];
     const y = (b[1] + b[3]) / 2, right = !d.pins.some((q) => q.d === 'r');
@@ -78,7 +82,8 @@ export function renderSheet() {
   lights = [];
   const corner = (id, n) => n === 2 && partById(id).type === 'junction';
   const dots = [...ends].filter(([e, n]) => n > 1 && !corner(e.split('|')[0], n)).map(([e]) => { const i = e.indexOf('|'), p = at([e.slice(0, i), e.slice(i + 1)]); return p && h('circle', { cx: p.x, cy: p.y, r: 4, class: 'joint', style: { '--c': colors.get(all.netOf(e.slice(0, i), e.slice(i + 1))?.id) ?? 'var(--ink)' } }); }).filter(Boolean);
-  svg.replaceChildren(h('g', {}, nets), h('g', {}, parts.map((p) => partEl(p, live.get(p.id), ends, all, level.get(p.id)))), h('g', { class: 'joints' }, dots), h('g', { id: 'wire-drag' }));
+  const frames = blocksOf(store.project).map(({ part }) => frameEl(part, live.get(part.id)));
+  svg.replaceChildren(h('g', {}, frames), h('g', {}, nets), h('g', {}, blocks.map((p) => portsEl(p, live.get(p.id), ends, all)), parts.filter((p) => p.type !== 'block').map((p) => partEl(p, live.get(p.id), ends, all, level.get(p.id)))), h('g', { class: 'joints' }, dots), h('g', { id: 'wire-drag' }));
   toolsRedrawn();
   if (focus) svg.querySelector(`[data-id="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
   $('sheet-empty').hidden = parts.length > 0;
@@ -96,17 +101,41 @@ const shape = ([kind, ...a]) => ({
 })[kind]();
 const label = (x, y, s, anchor = 'middle', cls = '') => h('text', { x, y, 'text-anchor': anchor, class: cls }, s);
 
+/** One end of a wire to be. */
+function pinEl(p, q, ends, all) {
+  const net = all.netOf(p.id, q.id), name = q.inner ? `${q.name}, inside` : q.name;
+  return h('g', { class: `pin${ends.get(`${p.id}|${q.id}`) ? ' on' : ''}`, 'data-part': p.id, 'data-pin': q.id, 'data-net': net?.id }, h('title', {}, `${name}${q.no ? `, leg ${q.no}` : ''}${net?.name ? `: ${net.name}` : ''}`), h('circle', { cx: q.x, cy: q.y, r: 9.5, class: 'hit' }), h('circle', { cx: q.x, cy: q.y, r: 3.5, class: 'end' }));
+}
+const partProps = (p, cls) => ({ class: cls, 'data-id': p.id, tabindex: 0, role: 'group', 'aria-label': `${p.ref ?? ''} ${nameOf(p)}`.trim(), onfocus: (e) => { if (e.currentTarget.matches(':focus-visible') && !store.sheet.selected.has(p.id)) selectParts([p.id]); } });
+/** The box of a circuit block. It lies under everything else, and its pins and handles on top: see portsEl. */
+function frameEl(p, d) {
+  const [x0, y0, x1, y1] = d.bounds;
+  return h('g', partProps(p, `part block${store.sheet.selected.has(p.id) ? ' sel' : ''}${target === p.id ? ' over' : ''}`),
+    h('rect', { x: x0, y: y0, width: x1 - x0, height: y1 - y0, rx: 6, class: 'frame' }), label(x0 + 2, y0 - 9, [p.ref, nameOf(p)].join('  '), 'start', 'head'));
+}
+function portsEl(p, d, ends, all) {
+  const [x0, y0, x1, y1] = d.bounds, el = h('g', { class: 'part ports', 'data-id': p.id });
+  for (const q of d.pins.filter((x) => !x.inner)) {
+    const edge = q.dir === 'in' ? x0 : x1; // the arrow shows which way the signal goes: to the right, on both sides
+    el.append(h('path', { d: `M${edge - 20} ${q.y}h40` }), h('rect', { x: edge - 10, y: q.y - 10, width: 20, height: 20, class: 'slide', 'data-slide': q.id }, h('title', {}, 'Drag to move this pin')), h('path', { d: `M${edge - 5} ${q.y - 6}l11 6l-11 6z`, class: 'solid arrow' }), label(q.dir === 'in' ? edge + 8 : edge - 8, q.y - 7, q.name, q.dir === 'in' ? 'start' : 'end', 'pinname'));
+  }
+  el.append(...d.pins.map((q) => pinEl(p, q, ends, all)));
+  if (store.sheet.selected.size === 1 && store.sheet.selected.has(p.id)) for (const [x, y, way] of [[x0, y0, 'nw'], [x1, y0, 'ne'], [x0, y1, 'sw'], [x1, y1, 'se']]) el.append(h('rect', { x: x - 6, y: y - 6, width: 12, height: 12, rx: 2, class: 'size ' + way, 'data-size': way }));
+  return el;
+}
+
 function partEl(p, d, ends, all, problem) {
   const [x0, y0, x1, y1] = d.bounds, sel = store.sheet.selected.has(p.id);
   const turned = h('g', { transform: `translate(${p.x} ${p.y}) rotate(${(p.rot ?? 0) * 90}) scale(${p.flip ? -1 : 1} 1)` }, d.draw.map(shape));
-  const el = h('g', { class: `part${sel ? ' sel' : ''}${problem ? ' ' + problem : ''}${p.type === 'board' ? ' mcu' : ''}${d.box ? ' boxed' : ''}${p.type === 'junction' ? ' dot' : ''}${p.type === 'junction' && ends.get(`${p.id}|1`) === 2 ? ' corner' : ''}`, 'data-id': p.id, tabindex: 0, role: 'group', 'aria-label': `${p.ref ?? ''} ${nameOf(p)}`.trim(), onfocus: () => { if (el.matches(':focus-visible') && !store.sheet.selected.has(p.id)) selectParts([p.id]); } });
+  const el = h('g', partProps(p, `part${sel ? ' sel' : ''}${problem ? ' ' + problem : ''}${p.type === 'board' ? ' mcu' : ''}${d.box ? ' boxed' : ''}${p.type === 'junction' ? ' dot' : ''}${p.type === 'junction' && ends.get(`${p.id}|1`) === 2 ? ' corner' : ''}`));
   const lines = Math.min(...d.pins.map((q) => q.x), x0), linee = Math.max(...d.pins.map((q) => q.x), x1);
   el.append(h('rect', { x: Math.min(lines, x0 - 4), y: y0 - 4, width: Math.max(linee, x1 + 4) - Math.min(lines, x0 - 4), height: y1 - y0 + 8, class: 'grab', rx: 4 }), turned);
   if (d.rail && d.rail !== 'GND') { const q = d.pins[0].d; el.append(q === 'd' ? label(p.x, p.y - 17, d.title) : q === 'u' ? label(p.x, p.y + 27, d.title) : label(p.x + (q === 'l' ? 17 : -17), p.y + 5, d.title, q === 'l' ? 'start' : 'end')); }
   if (d.tag) {
-    const left = d.pins[0].d !== 'r', s = left ? 1 : -1, w = 20 + p.props.value.length * 8.4;
+    // An input points at its pin, an output away from it.
+    const left = d.pins[0].d !== 'r', s = left ? 1 : -1, w = 20 + p.props.value.length * 8.4, out = p.props.dir === 'out';
     turned.replaceChildren();
-    el.append(h('path', { class: 'body', d: `M${p.x} ${p.y}l${10 * s}-11h${w * s}v22h${-w * s}z` }), label(p.x + 17 * s, p.y + 5, p.props.value, left ? 'start' : 'end'));
+    el.append(h('path', { class: 'body', d: out ? `M${p.x} ${p.y}v-11h${w * s}l${10 * s} 11l${-10 * s} 11h${-w * s}z` : `M${p.x} ${p.y}l${10 * s}-11h${w * s}v22h${-w * s}z` }), label(p.x + (out ? 10 : 17) * s, p.y + 5, p.props.value, left ? 'start' : 'end'));
   }
   if (!d.plain) {
     const value = PARTS[p.type].props?.find((q) => q.id === 'value') && p.type !== 'custom' && p.type !== 'sensor' ? p.props.value : p.type === 'board' ? 'Runs the program' : '', head = [p.ref, nameOfShort(p, d)].filter(Boolean).join('  ');
@@ -116,13 +145,13 @@ function partEl(p, d, ends, all, problem) {
     else { el.append(label((x0 + x1) / 2, y0 - 9, d.box ? head : [p.ref, p.label].filter(Boolean).join('  '), 'middle', 'head')); if (value) el.append(label((x0 + x1) / 2, y1 + 18, value)); }
   }
   for (const q of d.pins) {
-    const key = `${p.id}|${q.id}`, n = ends.get(key) ?? 0, net = all.netOf(p.id, q.id), dir = q.d === 'l' ? 1 : -1;
+    const dir = q.d === 'l' ? 1 : -1;
     if (q.inside) {
       const flat = q.d === 'l' || q.d === 'r';
       el.append(flat ? label(q.x + 26 * dir, q.y + 5, q.name, q.d === 'l' ? 'start' : 'end', 'pinname') : h('text', { transform: `translate(${q.x + 5} ${q.y + (q.d === 'u' ? 26 : -26)}) rotate(-90)`, 'text-anchor': q.d === 'u' ? 'end' : 'start', class: 'pinname' }, q.name));
       if (q.no && flat) el.append(label(q.x + 10 * dir, q.y - 3, q.no, 'middle', 'no'));
     }
-    el.append(h('g', { class: `pin${n ? ' on' : ''}`, 'data-part': p.id, 'data-pin': q.id, 'data-net': net?.id }, h('title', {}, `${q.name}${q.no ? `, leg ${q.no}` : ''}${net?.name ? `: ${net.name}` : ''}`), h('circle', { cx: q.x, cy: q.y, r: 9.5, class: 'hit' }), h('circle', { cx: q.x, cy: q.y, r: 3.5, class: 'end' })));
+    el.append(pinEl(p, q, ends, all));
   }
   if (p.type === 'led' && p.node) lights.push({ el: turned.querySelector('.lamp'), key: linkedNode(store.result.flat, p)?.key, last: null });
   if (problem) el.append(h('g', { class: 'flag', transform: `translate(${x1 + 4} ${y1 + 4})` }, h('circle', { r: 9 }), label(0, 5, '!')));
@@ -147,14 +176,20 @@ function down(e) {
   closePalette();
   if (vp.press(e)) return void stopWire();
   if (toolDown(e)) return;
-  const pin = e.target.closest('.pin'), part = e.target.closest('.part'), wire = e.target.closest('.net');
+  const pin = e.target.closest('.pin'), part = e.target.closest('.part'), wire = e.target.closest('.net'), { size, slide } = e.target.dataset;
   if (e.button === 0) {
+    if (size) return resizeBlock(e, part.dataset.id, size);
+    if (slide) return slidePin(e, part.dataset.id, slide);
     if (pin) return startWire(e, [pin.dataset.part, pin.dataset.pin]);
-    if (part) return dragParts(e, part.dataset.id);
+    if (part && !(e.shiftKey && e.target.closest('.frame'))) return dragParts(e, part.dataset.id);
     if (wire) { document.activeElement?.blur?.(); return selectParts([], wire.dataset.wire); }
     if (e.shiftKey) {
       const base = new Set(store.sheet.selected);
-      return vp.marquee(e, (a, b) => { for (const p of circuit().parts) { const r = info(p).bounds; if (r[0] < b.x && r[2] > a.x && r[1] < b.y && r[3] > a.y) base.add(p.id); } selectParts(base); });
+      return vp.marquee(e, (a, b) => {
+        if (part && b.x - a.x < 4 && b.y - a.y < 4) { const id = part.dataset.id; if (!base.delete(id)) base.add(id); return selectParts(base); }
+        for (const p of circuit().parts) { const r = info(p).bounds; if (p.type === 'block' ? r[0] > a.x && r[2] < b.x && r[1] > a.y && r[3] < b.y : r[0] < b.x && r[2] > a.x && r[1] < b.y && r[3] > a.y) base.add(p.id); }
+        selectParts(base);
+      });
     }
   }
   document.activeElement?.blur?.();
@@ -163,22 +198,55 @@ function down(e) {
 function dragParts(e, id) {
   const many = e.shiftKey || e.ctrlKey || e.metaKey, had = store.sheet.selected;
   if (many) { const s = new Set(had); s.has(id) ? s.delete(id) : s.add(id); selectParts(s); if (!s.has(id)) return; } else if (!had.has(id)) selectParts([id]);
-  const a = vp.toLocal(e.clientX, e.clientY), start = circuit().parts.filter((p) => store.sheet.selected.has(p.id)).map((p) => ({ id: p.id, x: p.x, y: p.y })), before = JSON.stringify(store.project);
-  let moved = false, waiting = false;
+  const all = withContents(store.project, store.sheet.selected), held = partById(id), others = blocksOf(store.project).filter((b) => !all.has(b.part.id));
+  const a = vp.toLocal(e.clientX, e.clientY), start = circuit().parts.filter((p) => all.has(p.id)).map((p) => ({ id: p.id, x: p.x, y: p.y })), before = JSON.stringify(store.project);
+  let moved = false, waiting = false, done = false;
   track(e, (m) => {
     if (vp.fingers() > 1) return;
     const b = vp.toLocal(m.clientX, m.clientY), dx = b.x - a.x, dy = b.y - a.y;
     if (!moved && Math.hypot(dx, dy) * vp.view.z < 4) return;
     moved = true;
     for (const s of start) { const p = partById(s.id); if (p) { p.x = snap(s.x + dx); p.y = snap(s.y + dy); } }
-    if (!waiting) { waiting = true; requestAnimationFrame(() => { waiting = false; if (moved) renderSheet(); }); }
+    if (!waiting) { waiting = true; requestAnimationFrame(() => { waiting = false; if (!done) { target = blockAround(store.project, held, others)?.id ?? null; renderSheet(); } }); }
   }, () => {
+    done = true; target = null;
     if (!moved) { if (!many && store.sheet.selected.size > 1) selectParts([id]); return; }
-    const after = JSON.stringify(store.project);
-    if (after === before) return;
-    store.project = JSON.parse(before);
-    edit(() => { store.project = JSON.parse(after); });
+    keepDrag(before);
   });
+}
+/** Turns what a drag changed into one undo step. */
+function keepDrag(before) {
+  const after = JSON.stringify(store.project);
+  if (after === before) return renderSheet();
+  store.project = JSON.parse(before);
+  edit(() => { store.project = JSON.parse(after); });
+}
+/** Drag a pin of a block along its side. */
+function slidePin(e, id, pin) {
+  e.preventDefault();
+  if (!store.sheet.selected.has(id)) selectParts([id]);
+  const before = JSON.stringify(store.project), y0 = info(partById(id)).pins.find((q) => q.id === pin).y, from = vp.toLocal(e.clientX, e.clientY).y;
+  track(e, (m) => {
+    if (vp.fingers() > 1 || Math.abs(m.clientY - e.clientY) < 3) return;
+    const p = partById(id); p.pins.find((q) => q.id === pin).at = snap(y0 + vp.toLocal(m.clientX, m.clientY).y - from - p.y);
+    renderSheet();
+  }, () => keepDrag(before));
+}
+/** Drag a corner of a block. The opposite corner stays where it is, and so do the parts. */
+function resizeBlock(e, id, way) {
+  e.preventDefault();
+  const before = JSON.stringify(store.project), a = vp.toLocal(e.clientX, e.clientY), [x0, y0, x1, y1] = info(partById(id)).bounds;
+  const ats = partById(id).pins.map((q) => q.at);
+  let waiting = false, done = false;
+  track(e, (m) => {
+    if (vp.fingers() > 1) return;
+    const p = partById(id), b = vp.toLocal(m.clientX, m.clientY), dx = snap(b.x - a.x), dy = snap(b.y - a.y);
+    p.w = Math.max(120, x1 - x0 + (way[1] === 'e' ? dx : -dx)); p.h = Math.max(80, y1 - y0 + (way[0] === 's' ? dy : -dy));
+    const r = info(p).bounds; p.w = r[2] - r[0]; p.h = r[3] - r[1]; // pins need some room too
+    p.x = way[1] === 'e' ? x0 : x1 - p.w; p.y = way[0] === 's' ? y0 : y1 - p.h;
+    for (const [i, q] of p.pins.entries()) if (ats[i] !== undefined) q.at = ats[i] + y0 - p.y;
+    if (!waiting) { waiting = true; requestAnimationFrame(() => { waiting = false; if (!done) renderSheet(); }); }
+  }, () => { done = true; keepDrag(before); });
 }
 
 function startWire(e, from) {
@@ -193,7 +261,7 @@ function startWire(e, from) {
     if (!moved) return selectParts([from[0]]);
     const over = document.elementFromPoint(m.clientX, m.clientY);
     if (!over || !surface.contains(over) || over.closest('.hud')) return;
-    const pin = over.closest('.pin') ?? nearestPin(m, from), wire = over.closest('.net'), part = over.closest('.part'), at = vp.toLocal(m.clientX, m.clientY);
+    const pin = over.closest('.pin') ?? nearestPin(m, from), wire = over.closest('.net'), part = over.closest('.part:not(.block,.ports)'), at = vp.toLocal(m.clientX, m.clientY);
     if (pin) return joinPins(from, [pin.dataset.part, pin.dataset.pin]);
     if (part && part.dataset.id !== from[0]) { const d = info(partById(part.dataset.id)); if (d.pins.length === 1) return joinPins(from, [part.dataset.id, d.pins[0].id]); return toast('Drop the wire on one of the pins.'); }
     if (part) return;
@@ -223,21 +291,44 @@ export function splitWire(id, at) {
 
 // ------------------------------------------------------------------ adding parts
 export const partItems = () => PART_LIST;
+/** A free spot in the block you are working in, or null. */
+function spotInBlock(type, extra) {
+  const picked = store.sheet.selected.size === 1 && partById([...store.sheet.selected][0]), home = picked?.type === 'block' ? picked : picked && partById(picked.in);
+  if (!home || type === 'block') return null;
+  const reach = (p) => { const d = info(p); return [Math.min(d.bounds[0], ...d.pins.map((q) => q.x)), Math.min(d.bounds[1], ...d.pins.map((q) => q.y)), Math.max(d.bounds[2], ...d.pins.map((q) => q.x)), Math.max(d.bounds[3], ...d.pins.map((q) => q.y))]; };
+  const [x0, y0, x1, y1] = info(home).bounds, r = reach({ type, x: 0, y: 0, rot: 0, props: createPart(store.project, type, 0, 0, extra).props }), taken = circuit().parts.filter((p) => p.type !== 'block').map(reach);
+  const view = surface.getBoundingClientRect(), a = vp.toLocal(view.left, view.top), b = vp.toLocal(view.right, view.bottom);
+  for (let y = snap(y0 + 30 - r[1]); y + r[3] <= y1 - 20; y += 20) for (let x = snap(x0 + 50 - r[0]); x + r[2] <= x1 - 40; x += 20) {
+    if (x < a.x || x > b.x || y < a.y || y > b.y) continue;
+    if (!taken.some((t) => t[0] < x + r[2] + 20 && t[2] > x + r[0] - 20 && t[1] < y + r[3] + 20 && t[3] > y + r[1] - 20)) return { x, y };
+  }
+  return null;
+}
+/** Draws an empty block between two corners. */
+export function placeBlock(a, b) {
+  edit((project) => {
+    const x = snap(Math.min(a.x, b.x)), y = snap(Math.min(a.y, b.y)), p = createPart(project, 'block', x, y, { w: Math.max(120, snap(Math.abs(a.x - b.x))), h: Math.max(80, snap(Math.abs(a.y - b.y))) });
+    circuit().parts.push(p); store.sheet.selected = new Set([p.id]); store.sheet.wire = null;
+  });
+}
 export function addPart(kind, x, y, from = null) {
   // Boards are listed one by one, as 'mcu:' and the board's id.
   const [type, model] = kind.split(':'), extra = model ? { props: { model } } : {};
-  if (x === undefined) {
+  const spot = x === undefined && spotInBlock(type, extra);
+  if (spot) ({ x, y } = spot);
+  else if (x === undefined) {
     const r = surface.getBoundingClientRect();
     ({ x, y } = vp.toLocal(r.left + r.width / 2, r.top + r.height / 2));
-    const clash = () => { const b = info({ type, x, y, rot: 0, props: createPart(store.project, type, 0, 0, extra).props }).bounds; return circuit().parts.some((p) => { const a = info(p).bounds; return a[0] < b[2] + 30 && a[2] > b[0] - 30 && a[1] < b[3] + 30 && a[3] > b[1] - 30; }); };
-    for (let i = 1; clash() && i < 60; i++) { x += 60; if (i % 6 === 0) { x -= 360; y += 80; } }
+    const clash = () => { const b = info(type === 'block' ? createPart(store.project, type, x - 160, y - 110) : { type, x, y, rot: 0, props: createPart(store.project, type, 0, 0, extra).props }).bounds; return circuit().parts.some((p) => { const a = info(p).bounds; return a[0] < b[2] + 30 && a[2] > b[0] - 30 && a[1] < b[3] + 30 && a[3] > b[1] - 30; }); };
+    for (let i = 1; clash() && i < 200; i++) { x += 60; if (i % 6 === 0) { x -= 360; y += 80; } }
   }
   // The first board on the sheet gets the program by itself.
   const first = type === 'mcu' && !circuit().parts.some((p) => p.type === 'board' || p.type === 'mcu');
   let moved = 0;
   edit((project) => {
     const p = createPart(project, type, snap(x), snap(y), extra), d = describePart(project, p);
-    if (from) { // land with a sensible pin on the end of the wire
+    if (type === 'block') { p.x -= p.w / 2; p.y -= p.h / 2; }
+    if (from && d.pins.length) { // land with a sensible pin on the end of the wire
       const start = info(partById(from[0])).pins.find((q) => q.id === from[1]), way = start.x <= x ? 'l' : 'r', free = d.pins.filter((q) => d.plain || !['gnd', 'power'].includes(q.k));
       const q = free.find((z) => z.d === way) ?? free[0] ?? d.pins[0];
       p.x += snap(x) - q.x; p.y += snap(y) - q.y;
@@ -288,26 +379,38 @@ export const sheetActions = {
   },
   copy() {
     const ids = store.sheet.selected; if (!ids.size) return;
-    clip = structuredClone({ parts: circuit().parts.filter((p) => ids.has(p.id) && p.type !== 'board'), wires: circuit().wires.filter((w) => ids.has(w.from[0]) && ids.has(w.to[0])), times: 0 });
+    const all = withContents(store.project, ids);
+    clip = structuredClone({ parts: circuit().parts.filter((p) => all.has(p.id) && (p.type !== 'board' || !ids.has(p.id))), wires: circuit().wires.filter((w) => all.has(w.from[0]) && all.has(w.to[0])), times: 0, top: [...ids] });
+    // The board with the program exists only once: a copied block gets another board of the same kind.
+    for (const p of clip.parts) if (p.type === 'board') Object.assign(p, { type: 'mcu', props: { model: store.project.board } });
+    // A copied block goes beside the first one, not half over it.
+    const wide = clip.parts.filter((p) => p.type === 'block' && ids.has(p.id)).map((p) => p.w);
+    clip.step = wide.length ? [snap(Math.max(...wide)) + 80, 0] : [40, 40];
     return true;
   },
   paste() {
     if (!clip?.parts.length) return;
     clip.times++;
     edit((project) => {
-      const ids = new Map();
-      for (const { id, ref, node, ...p } of structuredClone(clip.parts)) { const n = createPart(project, p.type, 0, 0, p); n.x = p.x + 40 * clip.times; n.y = p.y + 40 * clip.times; ids.set(id, n.id); circuit().parts.push(n); }
+      const ids = new Map(), [dx, dy] = clip.step;
+      for (const { id, ref, node, ...p } of structuredClone(clip.parts)) { const n = createPart(project, p.type, 0, 0, p); n.x = p.x + dx * clip.times; n.y = p.y + dy * clip.times; ids.set(id, n.id); circuit().parts.push(n); }
       for (const w of clip.wires) if (ids.has(w.from[0]) && ids.has(w.to[0])) addWire([ids.get(w.from[0]), w.from[1]], [ids.get(w.to[0]), w.to[1]]);
-      store.sheet.selected = new Set(ids.values());
+      for (const id of ids.values()) { const p = partById(id); if (ids.has(p.in)) p.in = ids.get(p.in); }
+      store.sheet.selected = new Set(clip.top.map((id) => ids.get(id)).filter(Boolean)); store.sheet.wire = null;
     });
   },
   duplicate() { const keep = clip; if (sheetActions.copy()) { sheetActions.paste(); clip = keep; } },
   selectAll() { selectParts(circuit().parts.map((p) => p.id)); },
-  nudge(dx, dy) { if (store.sheet.selected.size) edit(() => { for (const p of circuit().parts) if (store.sheet.selected.has(p.id)) { p.x += dx; p.y += dy; } }, 'nudge'); },
-  rotate() { each((p) => { if (p.type === 'tag') p.flip = !p.flip; else p.rot = ((p.rot ?? 0) + 1) % 4; }); },
-  mirror() { each((p) => { p.flip = !p.flip; if (p.rot % 2) p.rot = (p.rot + 2) % 4; }); }, // left and right swap, however it is turned
+  nudge(dx, dy) { if (store.sheet.selected.size) edit((project) => { const all = withContents(project, store.sheet.selected); for (const p of circuit().parts) if (all.has(p.id)) { p.x += dx; p.y += dy; } }, 'nudge'); },
+  group() {
+    if (!store.sheet.selected.size) return;
+    edit((project) => { store.sheet.selected = new Set([groupIntoBlock(project, store.sheet.selected).id]); store.sheet.wire = null; });
+  },
+  rotate() { if (onlyBlocks()) return toast('A circuit block can’t be turned.'); each((p) => { if (p.type === 'tag') p.flip = !p.flip; else p.rot = ((p.rot ?? 0) + 1) % 4; }); },
+  mirror() { if (onlyBlocks()) return toast('A circuit block can’t be mirrored.'); each((p) => { p.flip = !p.flip; if (p.rot % 2) p.rot = (p.rot + 2) % 4; }); }, // left and right swap, however it is turned
 };
-const each = (f) => { if (store.sheet.selected.size) edit(() => circuit().parts.filter((p) => store.sheet.selected.has(p.id)).forEach(f)); };
+const onlyBlocks = () => store.sheet.selected.size > 0 && [...store.sheet.selected].every((id) => partById(id).type === 'block');
+const each = (f) => { if (store.sheet.selected.size) edit(() => circuit().parts.filter((p) => store.sheet.selected.has(p.id) && p.type !== 'block').forEach(f)); };
 
 // ------------------------------------------------------------------ the panel on the right
 export function renderSheetInspector() {
@@ -320,7 +423,7 @@ export function renderSheetInspector() {
     return box.replaceChildren(h('header', {}, h('h2', {}, g.name || 'Wire')), h('p', {}, 'This wire connects:'), h('ul', { class: 'ends' }, endsOf(g).map((x) => h('li', {}, x))), h('div', { class: 'acts' }, btn('Remove wire', sheetActions.remove)));
   }
   if (!s.selected.size) return;
-  if (s.selected.size > 1) return box.replaceChildren(h('header', {}, h('h2', {}, `${s.selected.size} parts selected`)), h('div', { class: 'acts' }, btn('Turn', sheetActions.rotate), btn('Duplicate', sheetActions.duplicate), btn('Delete', sheetActions.remove)));
+  if (s.selected.size > 1) return box.replaceChildren(h('header', {}, h('h2', {}, `${s.selected.size} parts selected`)), h('div', { class: 'acts' }, btn('Make a circuit block', sheetActions.group, 'make-block'), btn('Turn', sheetActions.rotate), btn('Duplicate', sheetActions.duplicate), btn('Delete', sheetActions.remove)));
 
   const part = partById([...s.selected][0]), d = info(part), id = part.id, node = linkedNode(store.result.flat, part);
   const set = (f) => edit(() => f(partById(id)));
@@ -333,7 +436,7 @@ export function renderSheetInspector() {
     if (setRef(structuredClone(store.project), id, text)) return edit((project) => { setRef(project, id, text); });
     e.target.value = part.ref; toast(`${text} is already used by another part.`);
   } }), 'p-ref'));
-  if (!d.plain && !['custom', 'sensor', 'board'].includes(part.type)) fields.push(field('Label', 'p-label', part.label ?? '', (v) => set((p) => { if (v) p.label = v; else delete p.label; }), { placeholder: 'What it’s for' }));
+  if (!d.plain && !['custom', 'sensor', 'board'].includes(part.type)) fields.push(field(d.block ? 'Name' : 'Label', 'p-label', part.label ?? '', (v) => set((p) => { if (v) p.label = v; else delete p.label; }), { placeholder: 'What it’s for' }));
   for (const q of PARTS[part.type].props ?? []) fields.push(q.kind === 'choice'
     ? row(q.label, h('select', { id: 'p-' + q.id, 'data-fid': 'p-' + q.id, onchange: (e) => set((p) => { p.props[q.id] = e.target.value; }) }, q.options.map(([v, l]) => h('option', { value: v, selected: v === part.props[q.id] }, l))), 'p-' + q.id)
     : field(q.label, 'p-' + q.id, part.props[q.id], (v) => set((p) => { p.props[q.id] = v; })));
@@ -344,9 +447,11 @@ export function renderSheetInspector() {
     set((p) => { if (v) { for (const o of circuit().parts) if (o.node === v) delete o.node; p.node = v; } else delete p.node; });
   } }, h('option', { value: '' }, 'Not linked'), nodes.map((n) => h('option', { value: n.key, selected: n === node }, title(n))), types.map((t) => h('option', { value: '+' + t }, `Add new: ${NODES[t].title}`))), 'p-node'));
 
-  const pins = d.pins.map((q) => { const g = all.netOf(id, q.id), to = endsOf(g, id, q.id); return h('tr', {}, h('td', {}, q.name), h('td', {}, to.length ? to.slice(0, 4).join(', ') + (to.length > 4 ? ` and ${to.length - 4} more` : '') : '–')); });
-  const others = circuit().parts.filter((p) => p.id !== id);
-  const mine = h('select', { id: 'wire-from', 'aria-label': 'Pin of this part' }, d.pins.map((q) => h('option', { value: q.id }, q.name))), theirs = h('select', { id: 'wire-to', 'aria-label': 'Pin to connect it to' }, others.map((p) => h('optgroup', { label: `${p.ref ?? ''} ${nameOf(p)}`.trim() }, info(p).pins.map((q) => h('option', { value: `${p.id}|${q.id}` }, `${p.ref ?? info(p).title} ${q.name === '1' && info(p).plain ? '' : q.name}`)))));
+  const inside = d.block ? withContents(store.project, [id]).size - 1 : 0;
+  if (d.block) fields.push(portsEditor(part));
+  const pins = d.pins.filter((q) => !q.inner).map((q) => { const g = all.netOf(id, q.id), to = endsOf(g, id, q.id); return h('tr', {}, h('td', {}, q.name), h('td', {}, to.length ? to.slice(0, 4).join(', ') + (to.length > 4 ? ` and ${to.length - 4} more` : '') : '–')); });
+  const others = circuit().parts.filter((p) => p.id !== id && info(p).pins.length), pinName = (q) => (q.inner ? `${q.name} (inside)` : q.name);
+  const mine = h('select', { id: 'wire-from', 'aria-label': 'Pin of this part' }, d.pins.map((q) => h('option', { value: q.id }, pinName(q)))), theirs = h('select', { id: 'wire-to', 'aria-label': 'Pin to connect it to' }, others.map((p) => h('optgroup', { label: `${p.ref ?? ''} ${nameOf(p)}`.trim() }, info(p).pins.map((q) => h('option', { value: `${p.id}|${q.id}` }, `${p.ref ?? info(p).title} ${q.name === '1' && info(p).plain ? '' : pinName(q)}`)))));
   const issues = s.result.problems.filter((x) => x.part === id);
   fill(box,
     h('header', {}, h('h2', {}, `${part.ref ? part.ref + '  ' : ''}${nameOf(part)}`), h('button', { type: 'button', class: 'bare', 'aria-label': 'Close', onclick: () => selectParts([]) }, icon('close'))),
@@ -354,15 +459,25 @@ export function renderSheetInspector() {
     ...issues.map((x) => h('div', { class: 'issue ' + x.level }, x.msg, x.fix && btn(x.fix.label, () => edit((project) => setNodePin(project, x.fix.key, x.fix.prop, x.fix.pin)), 'fix'))),
     part.type === 'mcu' && h('div', { class: 'acts' }, h('button', { type: 'button', class: 'main', id: 'link-program', onclick: () => linkBoard(id) }, 'Link the program to this board')),
     ...fields,
-    h('div', { class: 'acts' }, node && btn('Show in program', () => reveal(node.key), 'to-program'), part.type === 'board' && btn('Unlink the program', () => edit(unlinkProgram), 'unlink-program'), part.type !== 'junction' && btn('Turn', sheetActions.rotate), !d.plain && part.type !== 'board' && btn('Mirror', sheetActions.mirror), part.type !== 'board' && btn('Duplicate', sheetActions.duplicate), btn('Delete', sheetActions.remove)),
-    h('details', { open: pins.length < 9 }, h('summary', {}, 'Pins'), h('table', {}, h('tbody', {}, pins)), others.length > 0 && h('div', { class: 'join' }, mine, h('span', {}, 'to'), theirs, btn('Connect', () => joinPins([id, mine.value], (([a, ...b]) => [a, b.join('|')])(theirs.value.split('|'))), 'wire-add'))),
+    h('div', { class: 'acts' }, node && btn('Show in program', () => reveal(node.key), 'to-program'), part.type === 'board' && btn('Unlink the program', () => edit(unlinkProgram), 'unlink-program'), d.block && inside > 0 && btn('Fit to its parts', () => edit((project) => fitBlock(project, id)), 'fit-block'), d.block && btn('Ungroup', () => edit((project) => ungroupBlock(project, id)), 'ungroup'), part.type !== 'junction' && !d.block && btn('Turn', sheetActions.rotate), !d.plain && !d.block && part.type !== 'board' && btn('Mirror', sheetActions.mirror), part.type !== 'board' && btn('Duplicate', sheetActions.duplicate), btn(inside > 0 ? `Delete with ${inside} part${inside > 1 ? 's' : ''}` : 'Delete', sheetActions.remove)),
+    pins.length > 0 && h('details', { open: pins.length < 9 }, h('summary', {}, d.block ? 'Connections' : 'Pins'), h('table', {}, h('tbody', {}, pins)), others.length > 0 && h('div', { class: 'join' }, mine, h('span', {}, 'to'), theirs, btn('Connect', () => joinPins([id, mine.value], (([a, ...b]) => [a, b.join('|')])(theirs.value.split('|'))), 'wire-add'))),
   );
   if (focus) box.querySelector(`[data-fid="${CSS.escape(focus)}"]`)?.focus();
+}
+/** The pins of a block: name them, choose input or output, add and remove. */
+function portsEditor(part) {
+  const id = part.id, change = (pin, f) => edit(() => f(partById(id).pins.find((p) => p.id === pin)));
+  const add = (dir) => { const pin = edit((project) => addBlockPin(project, id, dir)); setTimeout(() => { const f = $('port-' + pin.id); f?.focus(); f?.select(); }); };
+  return h('div', { class: 'ports-edit' }, h('h3', {}, 'Pins'), part.pins.map((p) => h('div', { class: 'pin-row' },
+    h('select', { 'aria-label': `Direction of ${p.name}`, 'data-fid': 'dir-' + p.id, onchange: (e) => change(p.id, (q) => { q.dir = e.target.value; }) }, [['in', 'Input'], ['out', 'Output']].map(([v, l]) => h('option', { value: v, selected: v === p.dir }, l))),
+    h('input', { type: 'text', id: 'port-' + p.id, 'data-fid': 'port-' + p.id, 'aria-label': 'Pin name', maxlength: 14, spellcheck: 'false', value: p.name, onchange: (e) => { const v = e.target.value.trim(); if (v) change(p.id, (q) => { q.name = v; }); else e.target.value = p.name; } }),
+    h('button', { type: 'button', class: 'bare', 'aria-label': `Remove pin ${p.name}`, onclick: () => edit((project) => removeBlockPin(project, id, p.id)) }, icon('close')))),
+  h('div', { class: 'acts' }, h('button', { type: 'button', id: 'add-in', onclick: () => add('in') }, 'Add input'), h('button', { type: 'button', id: 'add-out', onclick: () => add('out') }, 'Add output')));
 }
 /** Readable list of what hangs on a net. */
 function endsOf(g, skipPart, skipPin) {
   if (!g) return [];
-  const real = g.pins.filter((p) => !p.info.plain && !(p.part.id === skipPart && p.pin.id === skipPin)).map((p) => (p.part.type === 'board' ? `Board ${p.pin.name}` : [p.part.ref, p.part.label, p.pin.name].filter(Boolean).join(' ')));
+  const real = g.pins.filter((p) => !p.info.plain && !p.pin.inner && !(p.part.id === skipPart && p.pin.id === skipPin)).map((p) => (p.part.type === 'board' ? `Board ${p.pin.name}` : [p.part.ref, p.part.label, p.pin.name].filter(Boolean).join(' ')));
   const rails = g.rails.map((r) => ({ GND: 'Ground', '3V3': '3.3 V', '5V': '5 V' })[r] ?? r);
   return [...rails, ...new Set(g.rails.length ? real.filter((x) => !/^Board (GND|3V3|5V)$/.test(x)) : real)];
 }

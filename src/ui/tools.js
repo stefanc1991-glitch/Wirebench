@@ -4,19 +4,20 @@ import { store, edit } from './store.js';
 import { circuitOf, createPart, describePart, wireRun, eraseWires, eraseParts, wayOut } from '../core/circuit.js';
 import { track } from './viewport.js';
 import { toast } from './toast.js';
-import { addWire, partById, pinNear, selectParts, snap, splitWire } from './sheet.js';
+import { addWire, partById, pinNear, placeBlock, selectParts, snap, splitWire } from './sheet.js';
 
 const TOOLS = [
   { id: 'select', title: 'Select', key: 's' },
   { id: 'wire', title: 'Wire', key: 'w', hint: 'Click a pin, then a pin or wire to connect it to. Click empty paper on the way for a corner. Esc stops.' },
   { id: 'erase', title: 'Eraser', key: 'e', hint: 'Click a part or a wire, or sweep over several. Ctrl+Z brings them back.' },
+  { id: 'block', title: 'Block', key: 'b', hint: 'Drag a box, or click to place one. Then put parts in it: they move along with it.' },
   { id: 'gnd', title: 'Ground', key: 'g', stamp: true, hint: 'Click a pin to connect it to ground.' },
   { id: 'v33', title: '3.3 V', key: '3', stamp: true, hint: 'Click a pin to connect it to 3.3 V.' },
   { id: 'v5', title: '5 V', key: '5', stamp: true, hint: 'Click a pin to connect it to 5 V.' },
   { id: 'vcc', title: 'VCC', key: 'v', stamp: true, hint: 'Click a pin to connect it to VCC, a supply of your own.' },
-  { id: 'tag', title: 'Label', key: 'l', stamp: true, hint: 'Click a pin and type a name. Pins with the same label are connected, without a wire between them.' },
+  { id: 'tag', title: 'Label', key: 'l', stamp: true, hint: 'Click a pin and type a name. Pins with the same label are connected. Choose Input or Output next to the toolbox.' },
 ];
-let vp, surface, tool = 'select', aim = [];
+let vp, surface, tool = 'select', aim = [], labelDir = 'in';
 /** The wire being drawn: { start, corners }. start is { pin: [part, pin] } or { wire, x, y }. */
 let draft = null, pointer = null;
 const told = new Set();
@@ -25,6 +26,8 @@ const local = (e) => vp.toLocal(e.clientX, e.clientY);
 export function initTools(viewport) {
   vp = viewport; surface = $('sheet');
   $('toolbox').append(...TOOLS.map((t) => h('button', { type: 'button', id: 'tool-' + t.id, 'data-tool': t.id, 'aria-pressed': 'false', 'aria-keyshortcuts': t.key, title: `${t.title} (${t.key.toUpperCase()})`, onclick: () => useTool(t.id) }, icon('tool-' + t.id), h('span', {}, t.title), h('kbd', { 'aria-hidden': 'true' }, t.key.toUpperCase()))));
+  // Next to the box while the Label tool is on: what kind of label comes next.
+  $('toolbox').append(h('div', { id: 'label-dir', role: 'group', 'aria-label': 'Kind of label', hidden: true }, [['in', 'Input', 'M3 12l6-6h12v12H9z'], ['out', 'Output', 'M21 12l-6-6H3v12h12z']].map(([dir, title, d]) => h('button', { type: 'button', id: 'label-' + dir, 'aria-pressed': String(dir === labelDir), onclick: () => { labelDir = dir; for (const b of $('label-dir').children) b.setAttribute('aria-pressed', String(b.id === 'label-' + dir)); } }, h('svg', { viewBox: '0 0 24 24', class: 'icon', 'aria-hidden': 'true' }, h('path', { d })), h('span', {}, title)))));
   $('toolbox-grip').addEventListener('pointerdown', moveBox);
   try { const at = JSON.parse(localStorage.getItem(PLACE)); if (at) putBox(at); } catch { /* it starts in its usual place */ }
   surface.addEventListener('pointermove', (e) => { pointer = e; hover(e); });
@@ -36,6 +39,7 @@ export function useTool(id) {
   stopWire(); light([]);
   tool = id; surface.dataset.tool = id;
   for (const b of $('toolbox').querySelectorAll('[data-tool]')) b.setAttribute('aria-pressed', String(b.dataset.tool === id));
+  $('label-dir').hidden = id !== 'tag'; placeChoice();
   if (id !== 'select' && (store.sheet.selected.size || store.sheet.wire)) selectParts([]);
   const { hint } = TOOLS.find((t) => t.id === id);
   if (hint && !told.has(id)) { told.add(id); toast(hint); }
@@ -57,6 +61,7 @@ export function toolDown(e) {
   document.activeElement?.blur?.();
   if (tool === 'wire') pressWire(e);
   else if (tool === 'erase') sweep(e);
+  else if (tool === 'block') drawBlock(e);
   else { const at = target(e); if (at) { e.preventDefault(); stamp(at); } else vp.pan(e, () => stamp({ ...local(e), empty: true })); }
   return true;
 }
@@ -72,7 +77,7 @@ function target(e) {
   if (!over || !surface.contains(over) || over.closest('.hud, .palette')) return null;
   const pin = over.closest('.pin') ?? pinNear(e);
   if (pin) return { pin: [pin.dataset.part, pin.dataset.pin], el: pin };
-  const part = over.closest('.part');
+  const part = over.closest('.part:not(.block,.ports)'); // the inside of a block is empty paper
   if (part) {
     const pins = part.querySelectorAll('.pin');
     return pins.length === 1 ? { pin: [part.dataset.id, pins[0].dataset.pin], el: pins[0] } : { part: part.dataset.id };
@@ -85,6 +90,7 @@ function victim(x, y) {
   for (const el of document.elementsFromPoint(x, y)) {
     if (el.closest('.hud, .palette')) return null;
     const part = el.closest('.part'), wire = el.closest('.net');
+    if (part?.matches('.block, .ports')) continue; // too much to lose in one sweep: a block is deleted from its panel
     if (part && !part.classList.contains('dot')) return { part: part.dataset.id };
     if (part && !part.querySelector('.pin.on')) return { part: part.dataset.id };
     if (wire) return { wire: wire.dataset.wire };
@@ -97,7 +103,7 @@ function light(els) {
   aim = els; for (const el of aim) el.classList.add('aim');
 }
 function hover(e) {
-  if (tool === 'select' || sweeping) return;
+  if (tool === 'select' || tool === 'block' || sweeping) return;
   if (tool === 'erase') return light(elementsOf(victim(e.clientX, e.clientY)));
   const t = target(e); light(t?.el ? [t.el] : []);
   drawDraft();
@@ -180,13 +186,31 @@ function sweep(e) {
   });
 }
 
+// ------------------------------------------------------------------ circuit block
+function drawBlock(e) {
+  e.preventDefault();
+  const a = local(e);
+  let b = null, pinched = false;
+  track(e, (m) => {
+    if (vp.fingers() > 1) pinched = true;
+    if (!b && Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) < 5) return;
+    b = local(m);
+    $('wire-drag').replaceChildren(h('rect', { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y), rx: 6 }));
+  }, (m) => {
+    $('wire-drag').replaceChildren();
+    if (pinched || m.type === 'pointercancel') return;
+    useTool('select');
+    if (b) placeBlock(a, b); else placeBlock({ x: a.x - 160, y: a.y - 110 }, { x: a.x + 160, y: a.y + 110 });
+  });
+}
+
 // ------------------------------------------------------------------ ground, supplies and labels
 function stamp(at) {
   if (at.part) return toast('Click one of the pins of this part.');
   let made;
   edit((project) => {
     const c = circuitOf(project), from = at.pin ?? (at.wire && [splitWire(at.wire, at).id, '1']);
-    made = createPart(project, tool, snap(at.x ?? 0), snap(at.y ?? 0));
+    made = createPart(project, tool, snap(at.x ?? 0), snap(at.y ?? 0), tool === 'tag' ? { props: { dir: labelDir } } : {});
     if (from) wayOut(project, made, from);
     c.parts.push(made);
     if (from) addWire(from, [made.id, '1']);
@@ -198,6 +222,8 @@ function stamp(at) {
 
 // ------------------------------------------------------------------ moving the box
 const PLACE = 'wirebench.toolbox';
+/** The label choice opens on the side of the box that has room. */
+function placeChoice() { const b = $('toolbox').getBoundingClientRect(), s = surface.getBoundingClientRect(); $('label-dir').classList.toggle('left', b.right + 110 > s.right); }
 function putBox(at) { ['--x', '--y'].forEach((k, i) => $('toolbox').style.setProperty(k, Math.max(8, Number(at[i]) || 8) + 'px')); }
 function moveBox(e) {
   e.preventDefault();
@@ -205,6 +231,6 @@ function moveBox(e) {
   let at = null;
   const r = box.getBoundingClientRect(), s = surface.getBoundingClientRect();
   track(e, (m) => {
-    putBox(at = [r.left - s.left + m.clientX - e.clientX, r.top - s.top + m.clientY - e.clientY]);
+    putBox(at = [r.left - s.left + m.clientX - e.clientX, r.top - s.top + m.clientY - e.clientY]); placeChoice();
   }, () => { try { if (at) localStorage.setItem(PLACE, JSON.stringify(at)); } catch { /* then it isn't remembered */ } });
 }
