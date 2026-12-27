@@ -132,6 +132,12 @@ test('labels from a file are text, never markup', async () => {
   await page.setInputFiles('#file', `${tmpdir()}/wb-x.json`); await page.click('#tab-code'); await page.waitForTimeout(80);
   assert.equal(await page.evaluate(() => window.bad), undefined); assert.equal(await page.locator('#app img').count(), 0);
 });
+test('nothing on screen says “false” or “undefined”', async () => {
+  const clean = async (what) => assert.doesNotMatch(await page.locator(what).innerText(), /\b(false|null|undefined)\b/);
+  await fresh(); await page.click('#add'); await page.keyboard.type('button'); await page.keyboard.press('Enter'); await page.waitForTimeout(60); await clean('#inspector');
+  await page.click('#upload-open'); await clean('#upload'); await page.keyboard.press('Escape'); await page.click('#projects-open'); await clean('#projects'); await page.keyboard.press('Escape');
+  await openCircuit(); await page.click('#sheet-empty-bring'); await page.waitForTimeout(60); for (const part of await page.locator('.part .grab').all()) { await part.click({ force: true }); await page.waitForTimeout(40); await clean('#sheet-side'); }
+});
 test('typing in a field and pressing Tab moves on without losing the value', async () => {
   const f = node('Green to red').locator('input');
   await f.nth(0).click(); await f.nth(0).fill('0.25'); await page.keyboard.press('Tab'); await page.waitForTimeout(80);

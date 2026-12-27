@@ -1,6 +1,6 @@
 // Everything around the board: node library, inspector, code, problems and dialogs.
-import { disk, listFiles, openFile, keepNew, duplicateFile, deleteFile, showFolder, makeShortcut, openInIde } from './disk.js';
-import { h, $, icon } from './dom.js';
+import { disk, openUnsaved, dropUnsaved, listFiles, openFile, keepNew, duplicateFile, deleteFile, showFolder, makeShortcut, openInIde } from './disk.js';
+import { h, $, icon, fill } from './dom.js';
 import { store, patch, here, nodeById, look, edit, changed, goInto, goTo, openProject, reveal } from './store.js';
 import { isCustom, flatten, capFor, refitPins, emptyProject, newId, createNode, uses, CATEGORIES } from '../core/library.js';
 import { BOARDS, pinCan } from '../core/boards.js';
@@ -126,7 +126,7 @@ export function renderInspector() {
     return h('div', { class: 'field input' }, h('span', {}, portShape(p.t), p.label), h('div', { class: 'pair' }, !w && valueInput(node, p, 'i'), sel));
   });
   const issues = store.result.problems.filter((p) => p.key === here().key + id || p.key.startsWith(here().key + id + '/'));
-  box.replaceChildren(
+  fill(box,
     h('header', {}, h('h2', {}, node.label || info.title), h('button', { type: 'button', class: 'bare', 'aria-label': 'Close', onclick: () => { store.selected.clear(); changed({ selection: true }); } }, icon('close'))),
     h('p', {}, info.desc),
     ...issues.map((p) => h('p', { class: p.level }, p.msg)),
@@ -196,7 +196,7 @@ export function openUpload() {
   });
   const usb = ['esp32s3', 'esp32c3'].includes(store.project.board) && g.code.includes('Serial.');
   const core = board.family === 'esp32' ? ['Install “esp32” by Espressif Systems in the Boards Manager, version 3 or newer. Then choose ', h('b', {}, IDE_BOARD[store.project.board]), ' and your port.'] : board.family === 'rp2040' ? ['Install a Raspberry Pi Pico package in the Boards Manager. Then choose ', h('b', {}, IDE_BOARD.pico), ' and your port.'] : ['Choose ', h('b', {}, IDE_BOARD[store.project.board]), ' and your port.'];
-  body.replaceChildren(
+  fill(body,
     h('ol', {},
       disk.on ? h('li', {}, h('p', {}, 'Open the code in Arduino IDE 2. It’s saved in the sketches folder next to your projects.'), h('div', { class: 'acts' }, h('button', { type: 'button', class: 'main', id: 'up-ide', onclick: () => openInIde(sketchName(), g.code) }, 'Open in Arduino IDE'), h('button', { type: 'button', id: 'up-copy', onclick: () => copyText(g.code, 'Code') }, 'Copy code')))
         : h('li', {}, h('p', {}, 'Take the code to Arduino IDE 2. Either paste it into a new sketch, or save the file and open it. The IDE offers to make a folder for it: say yes.'), h('div', { class: 'acts' }, h('button', { type: 'button', class: 'main', id: 'up-copy', onclick: () => copyText(g.code, 'Code') }, 'Copy code'), h('button', { type: 'button', id: 'up-save', onclick: () => saveFile(`${sketchName()}.ino`, g.code) }, `Save ${sketchName()}.ino`))),
@@ -215,7 +215,7 @@ const blank = () => { const p = emptyProject('My project'); p.board = store.proj
 export function openProjects() {
   if (disk.on) return openFolder();
   const d = $('projects'), pick = (p) => { d.close(); openProject(p); toast(`Opened “${p.name}”. Undo brings your last project back.`); };
-  d.querySelector('.body').replaceChildren(
+  fill(d.querySelector('.body'),
     h('div', { class: 'acts' }, h('button', { type: 'button', id: 'pr-new', onclick: () => pick(blank()) }, 'New, empty'), h('button', { type: 'button', id: 'pr-open', onclick: () => { d.close(); $('file').click(); } }, 'Open a file'), h('button', { type: 'button', id: 'pr-save', onclick: () => saveFile(`${sketchName()}.wirebench.json`, JSON.stringify(store.project, null, 2)) }, 'Save to a file')),
     h('p', { class: 'hint' }, 'Your current project is also kept in this browser.'),
     ...examples(pick));
@@ -226,16 +226,19 @@ async function openFolder() {
   const d = $('projects'), found = await listFiles();
   if (!found) return;
   const again = async (what) => { if (await what) openFolder(); };
-  const pick = async (p) => { d.close(); if (await keepNew(p)) toast(`Opened “${p.name}”. It’s saved once you change something.`); };
+  const pick = async (p) => { d.close(); if (await keepNew(p)) toast(`Opened “${p.name}”.`); };
   const when = (t) => new Date(t).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-  d.querySelector('.body').replaceChildren(
+  fill(d.querySelector('.body'),
     h('div', { class: 'acts' }, h('button', { type: 'button', id: 'pr-new', onclick: () => pick(blank()) }, 'New, empty'), h('button', { type: 'button', id: 'pr-open', onclick: () => { d.close(); $('file').click(); } }, 'Import a file'), h('button', { type: 'button', id: 'pr-folder', onclick: showFolder }, 'Show in Explorer'), h('button', { type: 'button', id: 'pr-shortcut', onclick: makeShortcut }, 'Desktop shortcut')),
+    found.unsaved.length > 0 && [h('h3', {}, 'Not saved last time'), h('ul', { class: 'files' }, found.unsaved.map((u) => h('li', {},
+      h('button', { type: 'button', class: 'file', onclick: async () => { d.close(); if (await openUnsaved(u.id)) toast(`Opened “${u.name}”. Press “Save project” to keep it.`); } }, h('b', {}, u.name), h('span', {}, when(u.changed))),
+      h('button', { type: 'button', class: 'bare', 'aria-label': `Throw away ${u.name}`, title: 'Throw away', onclick: () => again(dropUnsaved(u.id)) }, icon('trash')))))],
     h('h3', {}, 'Your projects'),
     found.projects.length ? h('ul', { class: 'files' }, found.projects.map((f) => h('li', { class: f.name === disk.name ? 'now' : undefined },
       h('button', { type: 'button', class: 'file', onclick: async () => { d.close(); if (f.name !== disk.name && await openFile(f.name)) toast(`Opened “${f.name}”.`); } }, h('b', {}, f.name), h('span', {}, f.name === disk.name ? 'Open now' : when(f.changed))),
       h('button', { type: 'button', class: 'bare', 'aria-label': `Duplicate ${f.name}`, title: 'Duplicate', onclick: () => again(duplicateFile(f.name)) }, icon('copy')),
       h('button', { type: 'button', class: 'bare', 'aria-label': `Delete ${f.name}`, title: 'Delete', onclick: () => again(deleteFile(f.name, blank())) }, icon('trash')))))
-      : h('p', { class: 'hint' }, 'Nothing saved yet. A project is saved by itself once you change something.'),
+      : h('p', { class: 'hint' }, 'Nothing saved yet. Press “Save project” to keep the program and circuit you’re working on.'),
     ...examples(pick));
   if (!d.open) d.showModal();
 }

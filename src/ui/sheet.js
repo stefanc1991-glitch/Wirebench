@@ -1,5 +1,5 @@
 // The circuit sheet: place parts, connect their pins, see what belongs to the program.
-import { h, $, icon } from './dom.js';
+import { h, $, icon, fill } from './dom.js';
 import { store, sim, edit, changed, reveal, revealPart, setView } from './store.js';
 import { newId } from '../core/graph.js';
 import { PART_LIST, PARTS } from '../core/parts.js';
@@ -326,7 +326,7 @@ export function renderSheetInspector() {
   const others = circuit().parts.filter((p) => p.id !== id);
   const mine = h('select', { id: 'wire-from', 'aria-label': 'Pin of this part' }, d.pins.map((q) => h('option', { value: q.id }, q.name))), theirs = h('select', { id: 'wire-to', 'aria-label': 'Pin to connect it to' }, others.map((p) => h('optgroup', { label: `${p.ref ?? ''} ${nameOf(p)}`.trim() }, info(p).pins.map((q) => h('option', { value: `${p.id}|${q.id}` }, `${p.ref ?? info(p).title} ${q.name === '1' && info(p).plain ? '' : q.name}`)))));
   const issues = s.result.problems.filter((x) => x.part === id);
-  box.replaceChildren(
+  fill(box,
     h('header', {}, h('h2', {}, `${part.ref ? part.ref + '  ' : ''}${nameOf(part)}`), h('button', { type: 'button', class: 'bare', 'aria-label': 'Close', onclick: () => selectParts([]) }, icon('close'))),
     h('p', {}, d.desc),
     ...issues.map((x) => h('div', { class: 'issue ' + x.level }, x.msg, x.fix && btn(x.fix.label, () => edit((project) => setNodePin(project, x.fix.key, x.fix.prop, x.fix.pin)), 'fix'))),

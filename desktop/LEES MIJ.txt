@@ -14,6 +14,13 @@ programma geen betaalde digitale handtekening heeft. Kies "Meer informatie"
 en dan "Toch uitvoeren". Wordt het startbestand helemaal tegengehouden,
 probeer dan "Start Wirebench.cmd".
 
+Opslaan
+-------
+Wirebench begint altijd met een lege pagina. Klik op "Save project" (of Ctrl+S)
+en geef een naam. Het programma en het circuit gaan samen in een bestand.
+Daarna worden wijzigingen in dat project vanzelf opgeslagen.
+Een opgeslagen project open je via Projects.
+
 Virusscanner of firewall
 ------------------------
 Wirebench praat alleen met zijn eigen venster op deze computer en niet met
@@ -32,6 +39,7 @@ Waar staat wat
 --------------
 projects\          je projecten, een bestand per project
 projects\deleted\  projecten die je hebt verwijderd
+projects\unsaved\  reservekopie van werk dat je nog niet hebt opgeslagen
 sketches\          de Arduino-code die je opent in Arduino IDE
 app\               het programma zelf
 

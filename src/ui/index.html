@@ -18,6 +18,7 @@
     </div>
     <button id="projects-open" type="button">Projects</button>
     <input id="project-name" type="text" aria-label="Project name" spellcheck="false">
+    <button id="save" type="button" title="Save the program and the circuit together (Ctrl+S)">Save project</button>
     <span id="saved" role="status" hidden></span>
     <label id="board-pick"><span>Board</span> <select id="board-select"></select></label>
     <div class="pairs">
@@ -36,8 +37,8 @@
     <div id="layer"><svg id="wires" aria-hidden="true"></svg><div id="nodes"></div></div>
     <nav id="crumbs" class="hud" aria-label="Where you are" hidden></nav>
     <div id="empty" class="hud empty" hidden>
-      <p>Nothing here yet. Add your first node, or start from an example.</p>
-      <div class="acts"><button id="empty-add" type="button" class="main">Add a node</button><button id="empty-examples" type="button">See examples</button></div>
+      <p>Nothing here yet. Add your first node, or open a project or example.</p>
+      <div class="acts"><button id="empty-add" type="button" class="main">Add a node</button><button id="empty-examples" type="button">Projects and examples</button></div>
     </div>
     <div id="run" class="hud bar">
       <button id="play" type="button"></button>
@@ -97,6 +98,11 @@
 </div>
 <dialog id="upload" aria-labelledby="upload-h"><header><h2 id="upload-h">Put it on your board</h2><button type="button" class="bare x" aria-label="Close"></button></header><div class="body"></div></dialog>
 <dialog id="projects" aria-labelledby="projects-h"><header><h2 id="projects-h">Projects</h2><button type="button" class="bare x" aria-label="Close"></button></header><div class="body"></div></dialog>
+<dialog id="naming" aria-labelledby="naming-h"><header><h2 id="naming-h">Save project</h2><button type="button" class="bare x" aria-label="Close"></button></header><form class="body" method="dialog">
+  <p id="naming-why"></p>
+  <label class="field" for="naming-name"><span>Name</span><input id="naming-name" type="text" spellcheck="false" autocomplete="off" required maxlength="80"></label>
+  <div class="acts"><button class="main" value="save">Save</button><button id="naming-drop" value="drop" formnovalidate>Don’t save</button><button type="button" id="naming-cancel">Cancel</button></div>
+</form></dialog>
 <input id="file" type="file" accept=".json,application/json" hidden>
 <div id="toast" role="status"></div>
 <script type="module">/*SCRIPT*/</script>

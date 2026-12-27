@@ -28,7 +28,8 @@ The **Circuit** view shows how the real parts are connected. `src/core/parts.js`
 
 `Wirebench.exe` (`desktop/launcher.c`) starts the Python in `app/python` with `desktop/wirebench.py`. That runs a small web server, reachable from the same computer only, and opens the editor in a Microsoft Edge window without tabs. It uses Python's standard library alone.
 
-- `src/ui/disk.js` keeps each project in its own file in `projects/`. It saves shortly after each change. The browser version doesn't use it.
+- It starts with an empty project. “Save project” gives it a file in `projects/`, with the program and the circuit in it. From then on `src/ui/disk.js` saves shortly after each change. The browser version doesn't use it.
+- Work that has no file yet is copied to `projects/unsaved/`, and offered under Projects after a crash.
 - A file that was changed elsewhere is never overwritten: your version gets a new name. Deleted projects move to `projects/deleted/`.
 - The app stops a few seconds after its last window closes. If something cuts it off earlier, such as a virus scanner, `Wirebench.exe` starts it again at the same address and the open window goes on. `app/log.txt` says what happened.
 - To update, replace `app` and `Wirebench.exe`. Projects stay where they are.

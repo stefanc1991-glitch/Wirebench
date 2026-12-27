@@ -22,6 +22,7 @@ from urllib.parse import unquote, urlsplit
 APP = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get("WIREBENCH_HOME") or APP.parent)
 PROJECTS, SKETCHES = ROOT / "projects", ROOT / "sketches"
+UNSAVED = PROJECTS / "unsaved"
 RUNNING, SETTINGS = APP / "running.json", APP / "settings.json"
 WINDOWS = os.name == "nt"
 ENDING = ".wirebench.json"
@@ -112,7 +113,7 @@ def remember(key, value):
     try:
         write_file(SETTINGS, json.dumps({**settings, key: value}).encode())
     except OSError:
-        pass  # only costs reopening the right project next time
+        pass  # nothing that matters is lost
 
 
 disk = threading.RLock()
@@ -125,7 +126,7 @@ def list_projects():
             found.append({"name": p.name[: -len(ENDING)], "changed": p.stat().st_mtime * 1000})
         except OSError:
             continue
-    return {"projects": sorted(found, key=lambda p: -p["changed"]), "last": read_json(SETTINGS, {}).get("last"), "folder": str(PROJECTS)}
+    return {"projects": sorted(found, key=lambda p: -p["changed"]), "unsaved": list_unsaved(), "folder": str(PROJECTS)}
 
 
 def load(name):
@@ -133,7 +134,6 @@ def load(name):
     if not path.is_file():
         raise Refused(404, "This project file is no longer there.")
     data = patiently(path.read_bytes)
-    remember("last", name)
     return {"name": name, "version": version(path), "text": data.decode("utf-8-sig", "replace")}
 
 
@@ -152,7 +152,6 @@ def save(body):
         # Windows sees a name with other capitals as the same file.
         same = os.path.samefile(path, target)
         patiently(lambda: path.rename(target) if same else path.unlink())
-    remember("last", name)
     return {"name": name, "version": version(target)}
 
 
@@ -162,6 +161,34 @@ def remove(name):
         raise Refused(404, "This project file is no longer there.")
     bin_.mkdir(exist_ok=True)
     patiently(lambda: os.replace(path, bin_ / f"{name} {time.strftime('%Y-%m-%d %H%M%S')}{ENDING}"))
+    return {}
+
+
+def unsaved_file(id_):
+    if not re.fullmatch(r"[A-Za-z0-9-]{1,40}", str(id_)):
+        raise Refused(400, "That can't be opened.")
+    return UNSAVED / f"{id_}.json"
+
+
+def list_unsaved():
+    """Work that was never saved as a project, newest first. Older leftovers than the last five are cleared away."""
+    found = sorted(UNSAVED.glob("*.json"), key=lambda p: -p.stat().st_mtime)
+    for p in found[5:]:
+        p.unlink(missing_ok=True)
+    return [{"id": p.stem, "name": str(read_json(p, {}).get("name", "Untitled")), "changed": p.stat().st_mtime * 1000} for p in found[:5]]
+
+
+def unsaved(body):
+    """Keeps a copy of a project that has no file yet, in case the window or the computer stops."""
+    path = unsaved_file(body["id"])
+    if body.get("text"):
+        write_file(path, body["text"].encode("utf-8"))
+    elif body.get("drop"):
+        path.unlink(missing_ok=True)
+    elif path.is_file():
+        return {"text": path.read_text("utf-8")}
+    else:
+        raise Refused(404, "This project is no longer there.")
     return {}
 
 
@@ -335,6 +362,7 @@ class Handler(BaseHTTPRequestHandler):
                 ("POST", "/api/load"): lambda: load(body["name"]),
                 ("POST", "/api/save"): lambda: save(body),
                 ("POST", "/api/delete"): lambda: remove(body["name"]),
+                ("POST", "/api/unsaved"): lambda: unsaved(body),
                 ("POST", "/api/sketch"): lambda: open_sketch(body),
                 ("POST", "/api/folder"): lambda: {"opened": open_in_windows(PROJECTS), "path": str(PROJECTS)},
                 ("POST", "/api/shortcut"): lambda: make_shortcut(),

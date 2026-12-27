@@ -71,10 +71,11 @@ function frame(t) {
 }
 frame.rest = 0;
 
+const save = () => (disk.on ? saveNow() : saveFile(`${sketchName()}.wirebench.json`, JSON.stringify(store.project, null, 2)));
 function keys(e) {
   if (document.querySelector('dialog[open]')) return;
   const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase(), typing = e.target.matches('input:not([type=checkbox]):not([type=range]), textarea, select');
-  if (mod && k === 's') { e.preventDefault(); return disk.on ? saveNow() : saveFile(`${sketchName()}.wirebench.json`, JSON.stringify(store.project, null, 2)); }
+  if (mod && k === 's') { e.preventDefault(); return save(); }
   if (typing) { if (e.key === 'Enter' && e.target.matches('input')) e.target.blur(); if (e.key === 'Escape') e.target.blur(); return; }
   if (e.target.closest('.push')) return;
   const run = (f) => { e.preventDefault(); f(); }, sheet = store.view === 'circuit', act = sheet ? sheetActions : actions;
@@ -106,13 +107,13 @@ function start(saved) {
   boot(saved?.project, first);
   store.listeners.push(refresh);
   initCanvas(); initSheet();
-  for (const [id, name] of [['undo', 'undo'], ['redo', 'redo'], ['restart', 'restart'], ['fit', 'fit'], ['zoom-in', 'plus'], ['add', 'plus'], ['upload-open', 'upload'], ['projects-open', 'menu'], ['view-program', 'nodes'], ['view-circuit', 'circuit'], ['sheet-add', 'plus'], ['sheet-in', 'plus'], ['sheet-fit', 'fit'], ['bring', 'plus']]) $(id).prepend(icon(name));
+  for (const [id, name] of [['undo', 'undo'], ['redo', 'redo'], ['restart', 'restart'], ['fit', 'fit'], ['zoom-in', 'plus'], ['add', 'plus'], ['upload-open', 'upload'], ['save', 'save'], ['projects-open', 'menu'], ['view-program', 'nodes'], ['view-circuit', 'circuit'], ['sheet-add', 'plus'], ['sheet-in', 'plus'], ['sheet-fit', 'fit'], ['bring', 'plus']]) $(id).prepend(icon(name));
   const on = (id, f, ev = 'click') => $(id).addEventListener(ev, f);
   on('undo', undo); on('redo', redo); on('play', togglePlay);
   on('restart', () => { restart(); store.running = true; renderPlay(); });
   on('fit', fit); on('zoom-in', () => zoom(1.25)); on('zoom-out', () => zoom(0.8));
   on('add', () => openPalette()); on('empty-add', () => openPalette()); on('empty-examples', openProjects);
-  on('upload-open', openUpload); on('projects-open', openProjects);
+  on('save', save); on('upload-open', openUpload); on('projects-open', openProjects);
   on('board-select', (e) => changeBoard(e.target.value), 'change');
   on('project-name', (e) => edit((p) => { p.name = e.target.value.trim() || 'Untitled'; }), 'change');
   on('lib-search', renderLibrary, 'input');
@@ -131,9 +132,9 @@ function start(saved) {
   on('file', async (e) => {
     const f = e.target.files[0]; e.target.value = '';
     if (!f) return;
-    try { if (disk.on) await keepNew(await f.text(), true); else openProject(await f.text()); toast(`Opened “${store.project.name}”.`); } catch (x) { toast(x.message); }
+    try { if (disk.on) { if (!await keepNew(await f.text())) return; } else openProject(await f.text()); toast(`Opened “${store.project.name}”.`); } catch (x) { toast(x.message); }
   }, 'change');
-  for (const d of document.querySelectorAll('dialog')) { d.querySelector('.x').append(icon('close')); d.addEventListener('click', (e) => { if (e.target === d || e.target.closest('.x')) d.close(); }); }
+  for (const d of document.querySelectorAll('dialog')) { d.querySelector('.x').append(icon('close')); d.addEventListener('click', (e) => { if (e.target === d || e.target.closest('.x, #naming-cancel')) d.close(); }); }
   addEventListener('keydown', keys);
   addEventListener('focusout', endMerge);
   addEventListener('beforeprint', closePalette);
