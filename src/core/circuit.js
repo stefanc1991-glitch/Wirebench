@@ -48,6 +48,49 @@ export function tidyCircuit(project) {
   });
 }
 
+/** A wire with the pieces it continues in: corners are junctions where just two wires meet. */
+export function wireRun(project, id) {
+  const c = circuitOf(project), wires = new Set([id]), corners = new Set(), dots = new Set(c.parts.filter((p) => p.type === 'junction').map((p) => p.id));
+  const at = (part) => c.wires.filter((w) => w.from[0] === part || w.to[0] === part);
+  for (const wid of wires) {
+    const w = c.wires.find((x) => x.id === wid);
+    for (const [part] of w ? [w.from, w.to] : []) if (dots.has(part) && !corners.has(part) && at(part).length === 2) { corners.add(part); at(part).forEach((x) => wires.add(x.id)); }
+  }
+  return { wires, corners };
+}
+/** Removes wires, and the corners and dots that nothing is connected to any more. */
+export function eraseWires(project, ids) {
+  const c = circuitOf(project), had = new Set(c.wires.flatMap((w) => (ids.has(w.id) ? [w.from[0], w.to[0]] : [])));
+  c.wires = c.wires.filter((w) => !ids.has(w.id));
+  const used = new Set(c.wires.flatMap((w) => [w.from[0], w.to[0]]));
+  c.parts = c.parts.filter((p) => p.type !== 'junction' || used.has(p.id) || !had.has(p.id));
+}
+/** Removes parts with their wires. Removing a corner makes its two wires one again. */
+export function eraseParts(project, ids) {
+  const c = circuitOf(project), touches = (w, id) => w.from[0] === id || w.to[0] === id;
+  for (const p of c.parts) {
+    if (!ids.has(p.id) || p.type !== 'junction') continue;
+    const mine = c.wires.filter((w) => touches(w, p.id)), [a, b] = mine.map((w) => (w.from[0] === p.id ? w.to : w.from));
+    if (mine.length === 2 && !ids.has(a[0]) && !ids.has(b[0])) c.wires = [...c.wires.filter((w) => !mine.includes(w)), { id: newId('v'), from: a, to: b }];
+  }
+  eraseWires(project, new Set(c.wires.filter((w) => ids.has(w.from[0]) || ids.has(w.to[0])).flatMap((w) => [...wireRun(project, w.id).wires])));
+  c.parts = c.parts.filter((p) => !ids.has(p.id));
+}
+/** Puts a supply symbol or name tag next to a pin, on the free side of it. */
+export function wayOut(project, part, [id, pin]) {
+  const others = circuitOf(project).parts, q = describePart(project, others.find((p) => p.id === id)).pins.find((x) => x.id === pin);
+  const [dx, dy] = { l: [-1, 0], r: [1, 0], u: [0, -1], d: [0, 1], '': [0, 0] }[q.d], tag = part.type === 'tag', up = part.type === 'gnd' ? 1 : -1;
+  if (tag) part.flip = q.d === 'l';
+  for (let k = 1; k <= 6; k++) {
+    const far = 20 * k;
+    // Symbols stay upright: ground points down, a supply up.
+    if (tag) [part.x, part.y] = [q.x + (dx || (dy ? 0 : 1)) * far, q.y + dy * far];
+    else [part.x, part.y] = dy === up || !dx ? [q.x + (dy === -up ? 20 : 0), q.y + up * (dy === -up ? 20 : far)] : [q.x + dx * far, q.y + up * 20];
+    const b = describePart(project, part).bounds;
+    if (!others.some((p) => { const a = describePart(project, p).bounds; return p.type !== 'junction' && a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]; })) return;
+  }
+}
+
 export function parseCircuit(project) {
   const c = project.circuit;
   if (c === undefined) return;

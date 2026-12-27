@@ -7,14 +7,15 @@ import { toast } from './toast.js';
 const key = window.WIREBENCH_DESKTOP?.key;
 /** name and version are those of the open project's file; name is null until its first save. */
 export const disk = { on: !!key, name: null, version: null, text: null };
+const me = key && crypto.randomUUID();
 let timer, saving = null, trouble = false;
 
 const now = () => JSON.stringify(store.project);
 const dirty = () => now() !== disk.text;
-const send = (path, body, extra) => fetch('/api/' + path, { method: body ? 'POST' : 'GET', headers: { 'X-Wirebench-Key': key }, body: body && JSON.stringify(body), ...extra });
+const send = (path, body, extra) => fetch('/api/' + path, { method: body ? 'POST' : 'GET', headers: { 'X-Wirebench-Key': key, 'X-Wirebench-Window': me }, body: body && JSON.stringify(body), ...extra });
 async function ask(path, body) {
   let r, answer;
-  try { r = await send(path, body); answer = await r.json(); } catch { throw Object.assign(new Error('Wirebench can’t reach its folder any more. Close this window and start it again.'), { gone: true }); }
+  try { r = await send(path, body); answer = await r.json(); } catch { throw Object.assign(new Error('Wirebench lost contact with its folder. Start Wirebench again and leave this window open: it then saves by itself.'), { gone: true }); }
   if (!r.ok) throw Object.assign(new Error(answer.error), { status: r.status });
   return answer;
 }
@@ -48,7 +49,7 @@ async function saveAll() {
 /** Saves until the file is up to date. True when that worked. */
 export async function flush() {
   clearTimeout(timer);
-  saving ??= saveAll().then(() => { trouble = false; return true; }, (e) => {
+  saving ??= saveAll().then(() => { if (trouble) toast('Saving works again.'); trouble = false; return true; }, (e) => {
     if (!trouble) toast(e.gone ? e.message : `Your project isn’t saved: ${e.message}`);
     trouble = true; timer = setTimeout(flush, 3000);
     return false;
@@ -120,7 +121,12 @@ export async function startDisk(start) {
   store.keeper = keep;
   show();
   if (failed) toast(`The last project didn’t open: ${failed.message}`);
-  new EventSource('/api/alive?key=' + key);
+  // Tells the app that this window is still open.
+  const here = () => send('here', {}).catch(() => {});
+  here(); setInterval(here, 4000);
+  addEventListener('pageshow', (e) => { if (e.persisted) here(); });
+  const report = (text) => send('log', { text }).catch(() => {});
+  addEventListener('error', (e) => report(`${e.message} ${e.error?.stack ?? ''}`)); addEventListener('unhandledrejection', (e) => report(`${e.reason?.stack ?? e.reason}`));
   addEventListener('beforeunload', (e) => {
     document.activeElement?.blur?.();
     if (!dirty()) return;

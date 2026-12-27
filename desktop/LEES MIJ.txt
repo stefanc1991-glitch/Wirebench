@@ -14,6 +14,16 @@ programma geen betaalde digitale handtekening heeft. Kies "Meer informatie"
 en dan "Toch uitvoeren". Wordt het startbestand helemaal tegengehouden,
 probeer dan "Start Wirebench.cmd".
 
+Virusscanner of firewall
+------------------------
+Wirebench praat alleen met zijn eigen venster op deze computer en niet met
+internet. Een firewall kan dat toch tegenhouden. Zet je firewall dan niet uit,
+maar sta alleen dit bestand toe:  app\python\pythonw.exe
+In Avast: Bescherming > Firewall > de drie puntjes > App toestaan.
+Staat er "Not saved" in beeld? Laat het venster open en start Wirebench
+opnieuw. Je werk wordt dan alsnog opgeslagen. Wat er misging staat in
+app\log.txt.
+
 Snelkoppeling
 -------------
 Klik in Wirebench op Projects > Desktop shortcut. Doe dat per computer.

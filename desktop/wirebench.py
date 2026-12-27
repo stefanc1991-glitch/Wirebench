@@ -25,6 +25,8 @@ PROJECTS, SKETCHES = ROOT / "projects", ROOT / "sketches"
 RUNNING, SETTINGS = APP / "running.json", APP / "settings.json"
 WINDOWS = os.name == "nt"
 ENDING = ".wirebench.json"
+# Wirebench.exe starts this again after any other exit code.
+FINISHED = 10
 MAX_BODY = 64 * 1024 * 1024
 TYPES = {".html": "text/html; charset=utf-8", ".woff2": "font/woff2", ".ico": "image/x-icon", ".css": "text/css; charset=utf-8"}
 RESERVED = {"con", "prn", "aux", "nul", *(f"{d}{n}" for d in ("com", "lpt") for n in range(1, 10))}
@@ -245,15 +247,15 @@ def make_shortcut():
 # ---------------------------------------------------------------- the server
 class Server(ThreadingHTTPServer):
     daemon_threads = True
-    allow_reuse_address = False
+    # On Windows this option would let another program take over the port.
+    allow_reuse_address = not WINDOWS
 
-    def __init__(self):
-        super().__init__(("127.0.0.1", 0), Handler)
-        self.token = secrets.token_urlsafe(24)
-        self.windows = 0
-        self.said_goodbye = False
-        self.empty_since = time.monotonic()
-        self.lock = threading.Lock()
+    def __init__(self, port, token):
+        super().__init__(("127.0.0.1", port), Handler)
+        self.token = token
+        self.open = set()  # the windows that have reported and haven't said goodbye
+        self.met = False
+        self.contact = time.monotonic()
 
     @property
     def address(self):
@@ -263,12 +265,14 @@ class Server(ThreadingHTTPServer):
     def url(self):
         return f"http://{self.address}/?key={self.token}"
 
-    def count(self, change):
-        with self.lock:
-            self.windows += change
-            if change > 0:
-                self.said_goodbye = False
-            self.empty_since = time.monotonic()
+    def here(self, window):
+        self.open.add(window)
+        self.met = True
+
+    def goodbye(self, window):
+        self.met = True
+        self.open.discard(window)
+        return {}
 
     def handle_error(self, request, client_address):
         if not isinstance(sys.exc_info()[1], ConnectionError):
@@ -307,8 +311,6 @@ class Handler(BaseHTTPRequestHandler):
             page = (APP / "web" / "index.html").read_text("utf-8")
             start = json.dumps({"key": self.server.token})
             return self.answer(200, page.replace("/*DESKTOP*/", f"window.WIREBENCH_DESKTOP={start};", 1).encode(), TYPES[".html"])
-        if url.path == "/api/alive":
-            return self.stay_open(url.query.removeprefix("key="))
         if url.path.startswith("/api/"):
             return self.api("GET", url.path)
         file = APP / "web" / Path(url.path).name
@@ -336,12 +338,20 @@ class Handler(BaseHTTPRequestHandler):
                 ("POST", "/api/sketch"): lambda: open_sketch(body),
                 ("POST", "/api/folder"): lambda: {"opened": open_in_windows(PROJECTS), "path": str(PROJECTS)},
                 ("POST", "/api/shortcut"): lambda: make_shortcut(),
-                ("POST", "/api/goodbye"): lambda: self.goodbye(),
+                ("POST", "/api/here"): lambda: {},
+                ("POST", "/api/goodbye"): lambda: self.server.goodbye(window),
+                ("POST", "/api/log"): lambda: log("editor: " + str(body["text"])[:1000]) or {},
             }.get((method, path))
             if not action:
                 raise Refused(404, "Not found")
-            with disk:
+            self.server.contact, window = time.monotonic(), self.headers.get("X-Wirebench-Window")
+            if window and path != "/api/goodbye":
+                self.server.here(window)
+            if path in ("/api/here", "/api/goodbye", "/api/log"):
                 result = action()
+            else:
+                with disk:
+                    result = action()
             self.answer(200, result)
         except Refused as e:
             self.answer(e.status, {"error": str(e)})
@@ -351,31 +361,6 @@ class Handler(BaseHTTPRequestHandler):
         except OSError as e:
             log(f"{path}: {e!r}")
             self.answer(500, {"error": f"Windows couldn't do that: {e.strerror or e}"})
-
-    def goodbye(self):
-        self.server.said_goodbye = True
-        return {}
-
-    def stay_open(self, key):
-        """Each window holds one of these open. When the last one closes, the app can stop."""
-        if not self.allowed(key):
-            return self.answer(403, {"error": "No"})
-        self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Connection", "close")
-        self.end_headers()
-        self.close_connection = True
-        self.server.count(1)
-        try:
-            while True:
-                self.wfile.write(b": here\n\n")
-                self.wfile.flush()
-                time.sleep(1)
-        except OSError:
-            pass
-        finally:
-            self.server.count(-1)
 
 
 # ---------------------------------------------------------------- the window
@@ -429,14 +414,64 @@ def already_running():
     try:
         c = http.client.HTTPConnection("127.0.0.1", int(info["port"]), timeout=1)
         c.request("GET", "/api/projects", headers={"X-Wirebench-Key": info["key"]})
-        if c.getresponse().status == 200:
+        r = c.getresponse()
+        # A copy of this folder can carry the running.json of the original.
+        if r.status == 200 and json.loads(r.read())["folder"] == str(PROJECTS):
             return f"http://127.0.0.1:{int(info['port'])}/?key={info['key']}"
     except (OSError, KeyError, ValueError, TypeError, http.client.HTTPException):
         pass
     return None
 
 
+def start_server(resume):
+    """Uses the same address as last time if it can, so that a window that is still open finds its way back."""
+    settings = read_json(SETTINGS, {})
+    port, token = settings.get("port"), settings.get("key")
+    if isinstance(port, int) and isinstance(token, str) and len(token) > 20:
+        for _ in range(10 if resume else 1):
+            try:
+                return Server(port, token)
+            except (OSError, OverflowError):
+                time.sleep(0.3 if resume else 0)
+    if resume:
+        return None
+    server = Server(0, secrets.token_urlsafe(24))
+    remember("port", server.server_port)
+    remember("key", server.token)
+    return server
+
+
+def wait_for_windows(server, window):
+    """Returns why it can stop."""
+    started = last = time.monotonic()
+    ended = None
+    while True:
+        time.sleep(0.5)
+        now = time.monotonic()
+        if now - last > 5:  # the computer was asleep, so nobody could report
+            server.contact = now
+        last, quiet = now, now - server.contact
+        running = window is not None and window.poll() is None
+        if running:
+            ended = None
+        elif window is not None and ended is None:
+            ended = now
+            log(f"Edge ended with code {window.returncode} after {now - started:.0f} s")
+        elif window is None:
+            ended = now
+        if not server.met:
+            if quiet > 90 and not running:
+                return "no window opened"
+        elif not server.open:
+            if quiet > 5:
+                return "window closed"
+        # Edge sometimes hands the window to another process and ends at once. Then its end says nothing.
+        elif not running and quiet > (20 if window is not None and ended - started > 15 else 900):
+            return "window gone"
+
+
 def main():
+    resume = "--resume" in sys.argv
     try:
         PROJECTS.mkdir(parents=True, exist_ok=True)
         write_file(PROJECTS / "~test", b"")
@@ -445,20 +480,19 @@ def main():
         return message(f"Wirebench can't save in this folder:\n{ROOT}\n\nMove the whole Wirebench folder somewhere you can write, such as Documents, and start it again.")
     running = already_running()
     if running:
-        open_window(running)
+        if not resume:
+            open_window(running)
         return None
-    server = Server()
+    if RUNNING.exists():
+        log("the last run was cut off")
+    server = start_server(resume)
+    if not server:
+        return log("couldn't resume")
     write_file(RUNNING, json.dumps({"port": server.server_port, "key": server.token, "computer": os.environ.get("COMPUTERNAME", "")}).encode())
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    window = None if "--no-window" in sys.argv else open_window(server.url)
-    while True:
-        time.sleep(0.5)
-        quiet = time.monotonic() - server.empty_since
-        # A closing page says goodbye. A connection that just drops can be a window that Windows put to sleep,
-        # so then wait until Edge itself has stopped. A reload also says goodbye, hence the few seconds.
-        closed = server.said_goodbye or (window is not None and window.poll() is not None and quiet > 20)
-        if server.windows == 0 and ((closed and quiet > 5) or (window is None and quiet > 60)):
-            break
+    log("resumed" if resume else "started")
+    window = None if resume or "--no-window" in sys.argv else open_window(server.url)
+    log("stopped: " + wait_for_windows(server, window))
     with disk:  # let a save that is under way finish
         RUNNING.unlink(missing_ok=True)
     return None
@@ -470,4 +504,4 @@ if __name__ == "__main__":
     except Exception as error:  # noqa: BLE001 - there is no console, so say it in a window
         log(f"stopped: {error!r}")
         message(f"Wirebench ran into a problem and stopped:\n{error}\n\nDetails are in app\\log.txt.")
-        raise
+    sys.exit(FINISHED)

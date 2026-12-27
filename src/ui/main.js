@@ -3,6 +3,7 @@ import { store, sim, boot, restart, edit, undo, redo, openProject, goTo, endMerg
 import { initCanvas, renderCanvas, renderLive, fit, zoom, showNode, openPalette, actions, select } from './canvas.js';
 import { closePalette } from './palette.js';
 import { initSheet, renderSheet, renderSheetInspector, renderLists, showSheetTab, sheetLive, fitSheet, zoomSheet, showPart, openParts, bringParts, sheetActions, selectParts, partsText } from './sheet.js';
+import { toolKey, undoCorner, stopWire } from './tools.js';
 import { disk, startDisk, saveNow, keepNew } from './disk.js';
 import { renderLibrary, renderTop, renderInspector, renderCode, openUpload, openProjects, changeBoard, copyText, saveFile, sketchName } from './panels.js';
 import { renderBench, benchLive, clearConsole } from './bench.js';
@@ -42,7 +43,7 @@ function refresh(what) {
 }
 let fitLater = false;
 function showView() {
-  closePalette();
+  closePalette(); stopWire();
   const c = store.view === 'circuit';
   for (const [id, on] of [['board', !c], ['side', !c], ['sheet', c], ['sheet-side', c]]) $(id).hidden = !on;
   $('view-program').setAttribute('aria-pressed', String(!c)); $('view-circuit').setAttribute('aria-pressed', String(c));
@@ -77,6 +78,7 @@ function keys(e) {
   if (typing) { if (e.key === 'Enter' && e.target.matches('input')) e.target.blur(); if (e.key === 'Escape') e.target.blur(); return; }
   if (e.target.closest('.push')) return;
   const run = (f) => { e.preventDefault(); f(); }, sheet = store.view === 'circuit', act = sheet ? sheetActions : actions;
+  if (sheet && mod && k === 'z' && !e.shiftKey && undoCorner()) return e.preventDefault();
   if (mod && k === 'z') return run(e.shiftKey ? redo : undo);
   if (mod && k === 'y') return run(redo);
   if (mod && k === 'a') return run(act.selectAll);
@@ -87,6 +89,7 @@ function keys(e) {
   if (mod && k === 'x') { if (act.copy()) act.remove(); return; }
   if (mod && k === 'v') return act.paste();
   if (mod) return;
+  if (sheet && !document.querySelector('.palette') && toolKey(k)) return e.preventDefault();
   if (e.key === 'Delete' || e.key === 'Backspace') return run(act.remove);
   if (e.key === 'Escape') { closePalette(); if (sheet) return selectParts([]); if (store.selected.size || store.selectedWire) select([]); else if (store.trail.length > 1) goTo(store.trail.length - 2); return; }
   if (k === 'n' || k === '/') return run(() => (sheet ? openParts() : openPalette()));

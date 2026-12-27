@@ -17,8 +17,8 @@ const files = (d = 'projects') => (existsSync(join(home, d)) ? readdirSync(join(
 const read = (name) => JSON.parse(readFileSync(join(home, 'projects', name + '.wirebench.json'), 'utf8'));
 const put = (name, p) => writeFileSync(join(home, 'projects', name + '.wirebench.json'), JSON.stringify(p));
 const url = () => `http://127.0.0.1:${info.port}/?key=${info.key}`;
-async function launch() {
-  app = spawn('python3', ['-I', '-B', join(home, 'app/wirebench.py'), '--no-window'], { stdio: 'inherit' });
+async function launch(how = '--no-window', env = {}) {
+  app = spawn('python3', ['-I', '-B', join(home, 'app/wirebench.py'), how], { stdio: 'inherit', env: { ...process.env, ...env } });
   app.done = new Promise((r) => app.on('exit', r));
   info = await until(() => { try { return JSON.parse(readFileSync(join(home, 'app/running.json'), 'utf8')); } catch { return null; } }, 'start');
 }
@@ -27,6 +27,7 @@ const status = (text, p = page) => until(async () => await p.locator('#saved').i
 const rename = async (name, p = page) => { await p.fill('#project-name', name); await p.press('#project-name', 'Enter'); };
 const menu = async () => { await page.click('#projects-open'); await page.waitForSelector('#projects[open]'); };
 const toast = () => page.locator('#toast').innerText();
+const saved = () => JSON.parse(readFileSync(join(home, 'app/settings.json'), 'utf8'));
 const api = (path, { key = info.key, host = `127.0.0.1:${info.port}`, body } = {}) => new Promise((ok, no) => { const r = request({ host: '127.0.0.1', port: info.port, path, method: body ? 'POST' : 'GET', headers: { Host: host, 'X-Wirebench-Key': key } }, (a) => { let t = ''; a.on('data', (d) => { t += d; }).on('end', () => ok({ status: a.statusCode, text: t })); }); r.on('error', no); r.end(body && JSON.stringify(body)); });
 
 before(async () => { browser = await chromium.launch({ executablePath: process.env.CHROME ?? '/usr/bin/google-chrome', args: ['--no-sandbox'] }); });
@@ -117,8 +118,25 @@ test('a reload keeps the app running', async () => {
   await rename('Again'); await status('Saved'); await page.reload(); await page.waitForFunction(() => window.wirebench); await wait(7000);
   assert.equal(app.exitCode, null); assert.equal(await page.inputValue('#project-name'), 'Again');
 });
+test('cut off while working: the open window goes on once the app is back', async () => {
+  await rename('Cut'); await status('Saved'); const port = info.port;
+  app.kill('SIGKILL'); await app.done;
+  await page.selectOption('#board-select', 'esp32c3'); await status('Not saved'); assert.match(await toast(), /lost contact/);
+  rmSync(join(home, 'app/running.json')); await launch('--resume'); assert.equal(info.port, port); assert.equal(saved().port, port);
+  await until(() => read('Cut').board === 'esp32c3', 'save after return'); await status('Saved');
+  const now = app; await page.close(); await now.done; assert.match(readFileSync(join(home, 'app/log.txt'), 'utf8'), /resumed\n.*stopped: window closed/);
+});
+test('opens its own window, and stops when that is closed', async () => {
+  const first = app; await page.close(); await first.done;
+  await launch('--window', { WIREBENCH_BROWSER: process.env.CHROME ?? '/usr/bin/google-chrome', WIREBENCH_BROWSER_ARGS: '--headless=new --no-sandbox --remote-debugging-port=9333' });
+  const own = await until(() => chromium.connectOverCDP('http://127.0.0.1:9333').catch(() => null), 'own window', 15000);
+  const p = await until(() => own.contexts()[0].pages().find((x) => x.url().startsWith('http://127.0.0.1:' + info.port)), 'page');
+  await rename('Own', p); await status('Saved', p); await wait(3000); assert.equal(app.exitCode, null);
+  const now = app; await (await own.newBrowserCDPSession()).send('Browser.close').catch(() => {}); await now.done;
+  assert.deepEqual(files(), ['Own.wirebench.json']); assert.match(readFileSync(join(home, 'app/log.txt'), 'utf8'), /stopped: window (closed|gone)\n$/);
+});
 test('only its own window gets in, and only to its own folders', async () => {
-  for (const o of [{ key: 'x' }, { key: '' }, { host: 'evil.example' }]) for (const p of ['/api/projects', '/api/alive?key=' + (o.key ?? info.key), '/?key=' + (o.key ?? info.key)]) assert.equal((await api(p, o)).status, 403, p);
+  for (const o of [{ key: 'x' }, { key: '' }, { host: 'evil.example' }]) for (const p of ['/api/projects', '/?key=' + (o.key ?? info.key)]) assert.equal((await api(p, o)).status, 403, p);
   for (const name of ['../app/settings', '..\\x', 'C:x', '', null, 5]) { assert.equal((await api('/api/load', { body: { name } })).status, 400); assert.equal((await api('/api/delete', { body: { name } })).status, 400); }
   for (const p of ['/../wirebench.py', '/wirebench.py', '/%2e%2e/settings.json', '/index.html']) assert.equal((await api(p)).status, 404, p);
   const r = JSON.parse((await api('/api/save', { body: { name: null, title: '..\\..\\CON', text: '{}' } })).text); assert.notEqual(r.name.toUpperCase(), 'CON'); assert.ok(files().includes(r.name + '.wirebench.json'));

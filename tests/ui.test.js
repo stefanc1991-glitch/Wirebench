@@ -225,3 +225,62 @@ test('circuit: fits a phone, and text from files stays text', async () => {
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); assert.equal(await page.evaluate(() => window.bad), undefined);
   assert.equal((await sheet()).parts.length, 1);
 });
+
+const useTool = (name) => page.click(`#toolbox button:has-text("${name}")`);
+const press = async (l) => { await page.waitForTimeout(60); await page.mouse.click(...(Array.isArray(l) ? l : await center(l))); await page.waitForTimeout(60); };
+const threeParts = async () => { await fresh(); await openCircuit(); await libDrop('Resistor', 450, 300); await libDrop('NOT gate', 800, 300); await libDrop('Capacitor', 620, 600); };
+test('toolbox: a wire with corners is one undo step, moves as one and is erased as one', async () => {
+  await threeParts(); await useTool('Wire');
+  await press(await pin('resistor', 'B')); await press([560, 450]); await press([700, 450]);
+  assert.equal(await page.locator('#wire-drag circle').count(), 2); assert.equal((await sheet()).wires.length, 0);
+  await page.keyboard.press('Control+z'); assert.equal(await page.locator('#wire-drag circle').count(), 1); await press([700, 450]);
+  await press(await pin('not', 'A'));
+  let c = await sheet(); assert.equal(c.wires.length, 3); assert.equal(c.parts.length, 5); assert.equal(await page.locator('.part.corner').count(), 2); assert.equal(await page.locator('.joint').count(), 0);
+  await page.keyboard.press('Control+z'); await page.waitForTimeout(60); assert.equal((await sheet()).parts.length, 3);
+  await page.keyboard.press('Control+y'); await page.waitForTimeout(60); assert.deepEqual(await sheet(), c);
+  await useTool('Eraser'); await press([630, 450]); c = await sheet(); assert.equal(c.wires.length, 0); assert.equal(c.parts.length, 3);
+});
+test('toolbox: branch off a wire, start on a wire, drag, and stop halfway', async () => {
+  await threeParts(); await page.keyboard.press('w'); await page.waitForTimeout(60);
+  await drag(await pin('resistor', 'B'), await pin('not', 'A')); assert.equal((await sheet()).wires.length, 1);
+  const [x, y] = await center(await pin('not', 'A'));
+  await press([x - 60, y]); await press(await pin('capacitor', 'B'));
+  let c = await sheet(); assert.equal(c.wires.length, 3); assert.equal(c.parts.filter((p) => p.type === 'junction').length, 1); assert.equal(await page.locator('.joint').count(), 1);
+  await press(await pin('capacitor', 'A')); await page.keyboard.press('Escape'); assert.equal(await page.locator('#wire-drag path').count(), 0); assert.equal(await page.getAttribute('#tool-wire', 'aria-pressed'), 'true');
+  await page.keyboard.press('Escape'); assert.equal(await page.getAttribute('#tool-select', 'aria-pressed'), 'true');
+  await press(await pin('capacitor', 'A')); assert.deepEqual((await sheet()).wires, c.wires);
+  await useTool('Eraser'); const cap = (await sheet()).parts.find((p) => p.type === 'capacitor').id, id = (await sheet()).wires.find((w) => w.from[0] === cap || w.to[0] === cap).id;
+  await press(await page.evaluate((w) => { const l = document.querySelector(`.net[data-wire="${w}"] .line`), q = l.getPointAtLength(l.getTotalLength() / 2).matrixTransform(l.getScreenCTM()); return [q.x, q.y]; }, id));
+  c = await sheet(); assert.equal(c.wires.length, 2); assert.equal(await page.locator('.joint').count(), 0);
+  await useTool('Select'); await page.locator('.part.corner .grab').click({ force: true }); await page.keyboard.press('Delete'); await page.waitForTimeout(60);
+  c = await sheet(); assert.equal(c.wires.length, 1, 'removing a corner keeps the wire'); assert.equal(c.parts.length, 3);
+});
+test('toolbox: sweep the eraser over several things, in one undo step', async () => {
+  await threeParts(); await page.keyboard.press('w'); await page.waitForTimeout(60); await drag(await pin('resistor', 'B'), await pin('not', 'A')); await page.keyboard.press('e'); await page.waitForTimeout(60);
+  await page.mouse.move(640, 240); await page.mouse.down(); await page.mouse.move(640, 640, { steps: 3 }); await page.mouse.up(); await page.waitForTimeout(60); let c = await sheet(); assert.equal(c.wires.length, 0); assert.deepEqual(c.parts.map((p) => p.type), ['resistor', 'not']);
+  await page.keyboard.press('Control+z'); await page.waitForTimeout(60); c = await sheet(); assert.equal(c.parts.length, 3); assert.equal(c.wires.length, 1); assert.equal(await page.locator('.gone').count(), 0);
+});
+test('toolbox: ground, supply and name tags land beside the pin and are connected', async () => {
+  await fresh(); await openCircuit(); await libDrop('Microcontroller board', 640, 420);
+  const net = (name) => page.evaluate((n) => { const s = wirebench.store, b = s.project.circuit.parts.find((p) => p.type === 'board'); return s.sheet.result.nets.netOf(b.id, n)?.name; }, name);
+  await page.keyboard.press('g'); await press(await pin('board', '2')); assert.equal(await net('2'), 'GND');
+  await page.keyboard.press('3'); await press(await pin('board', '8')); assert.equal(await net('8'), '3V3');
+  await page.keyboard.press('5'); await press(await pin('board', '16')); assert.equal(await net('16'), '5V');
+  await useTool('Name'); for (const n of ['11', '41']) { await press(await pin('board', n)); await page.keyboard.type('DATA'); }
+  await page.keyboard.press('Enter'); await page.waitForTimeout(80);
+  assert.equal(await net('11'), 'DATA'); assert.equal(await net('41'), 'DATA');
+  const over = await page.evaluate(() => { const b = [...document.querySelectorAll('.part .grab')].map((e) => e.getBoundingClientRect()); return b.some((p, i) => b.some((q, j) => j > i && p.left + 5 < q.right - 5 && p.right - 5 > q.left + 5 && p.top + 5 < q.bottom - 5 && p.bottom - 5 > q.top + 5)); });
+  assert.equal(over, false);
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+});
+test('toolbox: can be moved, stays in sight, and keys in a field are just letters', async () => {
+  await fresh(); await openCircuit(); await libDrop('Resistor', 600, 300);
+  await drag(page.locator('#toolbox-grip'), [900, 300]); const b = await page.locator('#toolbox').boundingBox(); assert.ok(Math.abs(b.x + b.width / 2 - 900) < 3);
+  await drag(page.locator('#toolbox-grip'), [1430, 855]); const s = await page.locator('#sheet').boundingBox(), c = await page.locator('#toolbox').boundingBox();
+  assert.ok(c.x + c.width <= s.x + s.width && c.y + c.height <= s.y + s.height);
+  await page.reload(); await page.waitForTimeout(100); assert.deepEqual(await page.locator('#toolbox').boundingBox(), c);
+  await press(page.locator('.part .grab').first()); await page.fill('#p-label', ''); await page.type('#p-label', 'weg'); assert.equal(await page.getAttribute('#tool-select', 'aria-pressed'), 'true');
+  await page.setViewportSize({ width: 380, height: 780 }); await page.waitForTimeout(60);
+  const t = await page.locator('#toolbox').boundingBox(), z = await page.locator('#sheet').boundingBox(); assert.ok(t.x >= z.x && t.y >= z.y && t.y + t.height <= z.y + z.height + 1, JSON.stringify([t, z]));
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT + '-phone.png' });
+});

@@ -130,6 +130,16 @@ background-color:var(--paper);background-image:linear-gradient(light-dark(#e6e9e
 .pin{cursor:crosshair}.pin .hit{fill:transparent;stroke:none}.pin .end{fill:var(--paper);stroke-width:1.5}.pin.on .end{r:2;fill:var(--ink)}.pin:hover .end,.pin.glow .end{r:5.5;fill:var(--pick);stroke:var(--pick)}.wiring .pin .end{r:4.5}
 #wire-drag{pointer-events:none}#wire-drag path{stroke:var(--pick);stroke-width:3;stroke-dasharray:7 6}
 .flag circle{fill:var(--pulse);stroke:none}#sheet-svg .flag text{fill:#171b1a;stroke:none;font-weight:700}.part.error .flag circle{fill:var(--bool)}#sheet-svg .part.error .flag text{fill:#fff}
+/* The toolbox stays inside the sheet, wherever it was dragged and however small the window gets. */
+#toolbox{z-index:7;--x:14px;--y:62px;left:min(var(--x),100% - 74px);top:min(var(--y),100% - 380px);width:66px;padding:0 4px 4px;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 2px 8px #0002}
+#toolbox-grip{height:16px;cursor:grab;touch-action:none;background:linear-gradient(var(--line) 0 0) center/24px 4px no-repeat}#toolbox-grip:active{cursor:grabbing}
+#toolbox button{display:grid;justify-items:center;gap:1px;width:100%;min-height:46px;padding:4px 0;border-color:transparent;background:none;font-size:12.5px;font-weight:500;line-height:1.2}#toolbox button:hover{background:var(--soft)}#toolbox button[aria-pressed=true]{background:var(--ink);color:var(--panel)}#toolbox [data-tool=gnd]{margin-top:9px;position:relative}#toolbox [data-tool=gnd]::before{content:"";position:absolute;inset:-6px 6px auto;border-top:1px solid var(--line)}
+#sheet:not([data-tool=select],[data-tool=erase]),#sheet:not([data-tool=select],[data-tool=erase]) :is(.part,.net .hit,.pin){cursor:crosshair}
+#sheet[data-tool=erase],#sheet[data-tool=erase] :is(.part,.net .hit,.pin){cursor:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' fill='white' stroke='black' stroke-width='1.6' stroke-linejoin='round'%3E%3Cpath d='M9.500 20.500 3 14 13 4l7 7-9.500 9.500zM7.500 9.500l7 7'/%3E%3C/svg%3E") 7 18,crosshair}
+#sheet:not([data-tool=select],[data-tool=erase]) .pin:not(.on) .end{r:4.5}.pin.aim .end{r:7!important;fill:var(--pick)!important;stroke:var(--pick)}.net.aim .line{stroke-width:6}#sheet[data-tool=erase] .aim .line{stroke:var(--bad);stroke-dasharray:6 6}#sheet[data-tool=erase] .part.aim .grab{fill:color-mix(in srgb,var(--bad) 22%,transparent);stroke:var(--bad);stroke-width:2.5}#sheet[data-tool=erase] .pin:hover .end{r:3.5;fill:var(--paper);stroke:var(--ink)}.gone{opacity:.18}
+/* A corner is only a bend, so its dot shows when you need to grab it. */
+.corner .solid,.corner .pin .end{opacity:0}.corner:is(:hover,.sel,:focus-visible) .solid{opacity:1}
+#wire-drag circle{fill:var(--pick);stroke:none}
 #bring{left:14px;top:12px;box-shadow:0 2px 8px #0002}
 .issue{margin:6px 0;font-weight:500}.issue.error{color:var(--bad)}.issue.warn{color:var(--warn)}.issue button{display:flex;margin-top:7px;min-height:34px;color:var(--ink)}
 .inspector details{margin-top:12px}.inspector summary{font-weight:600;cursor:pointer;min-height:30px}.inspector td{padding:5px 8px 5px 0;vertical-align:top}.inspector td:first-child{font-weight:600;width:76px}.inspector td:last-child{font-weight:400;width:auto;overflow-wrap:anywhere}.ends li{padding:4px 0;border-top:1px solid var(--line)}
@@ -143,5 +153,6 @@ button.name{display:block;text-align:left;border:0;background:none;padding:0;min
 #top{flex-wrap:wrap;gap:6px;padding:8px 12px}#views{order:4;flex:1 1 100%}#views button{flex:1}#project-name{order:5;flex:1 1 110px;width:0}#board-pick{order:6;margin:0;flex:1 1 130px}#board-pick span{display:none}#board-select{width:100%}h1{font-size:19px;margin-right:auto}
 .inspector{max-height:62%}input:not([type=checkbox],[type=range]),select,textarea{font-size:16px}
 }
+@media(max-width:780px){#toolbox{width:92px;left:min(var(--x),100% - 100px);top:min(var(--y),100% - 186px);display:grid;grid-template-columns:1fr 1fr}#toolbox-grip{grid-column:1/-1}#toolbox span{display:none}#toolbox button{min-height:38px;align-content:center}#toolbox [data-tool=gnd]{margin:0}#toolbox [data-tool=gnd]::before{display:none}}
 @media(max-width:480px){#projects-open{font-size:0;gap:0;width:40px;padding:0}#zoom-in,#zoom-out,#sheet-in,#sheet-out{display:none}#clock{display:none}#upload-open{padding:0 10px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}

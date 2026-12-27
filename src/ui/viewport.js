@@ -26,11 +26,12 @@ export function makeViewport(surface, layer) {
       view.x = x - (x - view.x) * (z / view.z); view.y = y - (y - view.y) * (z / view.z); view.z = z;
       vp.apply();
     },
-    fitBox(box, most = 1) {
+    /** left is room to keep free there. */
+    fitBox(box, most = 1, left = 0) {
       const r = surface.getBoundingClientRect();
       if (!box) { Object.assign(view, { x: 60, y: 60, z: 1 }); return vp.apply(); }
-      const [x0, y0, x1, y1] = box, z = Math.max(0.25, Math.min(most, (r.width - 60) / (x1 - x0), (r.height - 130) / (y1 - y0)));
-      Object.assign(view, { z, x: Math.max(30, (r.width - (x1 - x0) * z) / 2) - x0 * z, y: Math.max(56, (r.height - 10 - (y1 - y0) * z) / 2) - y0 * z });
+      const [x0, y0, x1, y1] = box, z = Math.max(0.25, Math.min(most, (r.width - 60 - left) / (x1 - x0), (r.height - 130) / (y1 - y0)));
+      Object.assign(view, { z, x: Math.max(30 + left, (r.width + left - (x1 - x0) * z) / 2) - x0 * z, y: Math.max(56, (r.height - 10 - (y1 - y0) * z) / 2) - y0 * z });
       vp.apply();
     },
     center(x, y) { const r = surface.getBoundingClientRect(); view.x = r.width / 2 - x * view.z; view.y = r.height / 2 - y * view.z; vp.apply(); },

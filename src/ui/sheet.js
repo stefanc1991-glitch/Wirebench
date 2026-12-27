@@ -3,20 +3,22 @@ import { h, $, icon } from './dom.js';
 import { store, sim, edit, changed, reveal, revealPart, setView } from './store.js';
 import { newId } from '../core/graph.js';
 import { PART_LIST, PARTS } from '../core/parts.js';
-import { circuitOf, createPart, describePart, addFromProgram, addToProgram, nodeTypesFor, linkedNode, hardware, setNodePin, partsList, LINKS } from '../core/circuit.js';
+import { circuitOf, createPart, describePart, addFromProgram, addToProgram, nodeTypesFor, linkedNode, hardware, setNodePin, partsList, LINKS, wireRun, eraseWires, eraseParts } from '../core/circuit.js';
 import { NODES } from '../core/nodes.js';
 import { routeAll } from '../core/route.js';
 import { makeViewport, track } from './viewport.js';
+import { initTools, toolDown, toolsRedrawn, stopWire } from './tools.js';
 import { openList, closePalette } from './palette.js';
 import { toast } from './toast.js';
 
-const GRID = 10, snap = (v) => Math.round(v / GRID) * GRID;
+const GRID = 10;
+export const snap = (v) => Math.round(v / GRID) * GRID;
 const NET_COLORS = ['var(--n1)', 'var(--n2)', 'var(--n3)', 'var(--n4)', 'var(--n5)', 'var(--n6)'];
 const RAIL_COLORS = { GND: 'var(--ink)', '3V3': 'var(--v33)', '5V': 'var(--v5)' };
 let vp, surface, svg, dragWire = null, lights = [], tab = 'parts';
 
 const circuit = () => circuitOf(store.project);
-const partById = (id) => circuit().parts.find((p) => p.id === id);
+export const partById = (id) => circuit().parts.find((p) => p.id === id);
 const info = (part) => describePart(store.project, part);
 export const selectParts = (ids, wire = null) => { store.sheet.selected = new Set(ids); store.sheet.wire = wire; changed({ selection: true }); };
 export const nameOf = (p) => p.label || (p.type === 'custom' || p.type === 'sensor' ? p.props.value : '') || info(p).title;
@@ -24,9 +26,10 @@ export const nameOf = (p) => p.label || (p.type === 'custom' || p.type === 'sens
 export function initSheet() {
   surface = $('sheet'); svg = $('sheet-svg');
   vp = makeViewport(surface, svg);
+  initTools(vp);
   surface.addEventListener('pointerdown', down);
   surface.addEventListener('dblclick', (e) => {
-    if (e.target.closest('.hud, .palette, .pin')) return;
+    if (e.target.closest('.hud, .palette, .pin') || surface.dataset.tool !== 'select') return;
     const wire = e.target.closest('.net'), part = e.target.closest('.part');
     if (part) { $('sheet-inspector').querySelector('input')?.focus(); return; }
     if (wire) { const at = vp.toLocal(e.clientX, e.clientY); edit(() => splitWire(wire.dataset.wire, at)); return; }
@@ -40,7 +43,7 @@ function glow(net) { if (net === glowing) return; glowing = net; for (const g of
 
 export function fitSheet() {
   const all = circuit().parts.map((p) => { const d = info(p); return [Math.min(d.bounds[0], ...d.pins.map((q) => q.x)), d.bounds[1] - 24, Math.max(d.bounds[2], ...d.pins.map((q) => q.x)), d.bounds[3] + 24]; });
-  vp.fitBox(all.length ? [0, 1, 2, 3].map((i) => (i < 2 ? Math.min : Math.max)(...all.map((b) => b[i]))) : null, 1.3);
+  vp.fitBox(all.length ? [0, 1, 2, 3].map((i) => (i < 2 ? Math.min : Math.max)(...all.map((b) => b[i]))) : null, 1.3, 70);
 }
 export const zoomSheet = (k) => vp.zoom(k);
 export function showPart(id) { const p = partById(id); if (p) vp.center(p.x, p.y); }
@@ -72,8 +75,10 @@ export function renderSheet() {
     return h('g', { class: `net${store.sheet.wire === w.id ? ' sel' : net === marked ? ' same' : ''}`, 'data-wire': w.id, 'data-net': net, style: { '--c': colors.get(net) ?? NET_COLORS[0] } }, h('path', { d, class: 'hit' }), h('path', { d, class: 'line' }));
   });
   lights = [];
-  const dots = [...ends].filter(([, n]) => n > 1).map(([e]) => { const i = e.indexOf('|'), p = at([e.slice(0, i), e.slice(i + 1)]); return p && h('circle', { cx: p.x, cy: p.y, r: 4, class: 'joint', style: { '--c': colors.get(all.netOf(e.slice(0, i), e.slice(i + 1))?.id) ?? 'var(--ink)' } }); }).filter(Boolean);
+  const corner = (id, n) => n === 2 && partById(id).type === 'junction';
+  const dots = [...ends].filter(([e, n]) => n > 1 && !corner(e.split('|')[0], n)).map(([e]) => { const i = e.indexOf('|'), p = at([e.slice(0, i), e.slice(i + 1)]); return p && h('circle', { cx: p.x, cy: p.y, r: 4, class: 'joint', style: { '--c': colors.get(all.netOf(e.slice(0, i), e.slice(i + 1))?.id) ?? 'var(--ink)' } }); }).filter(Boolean);
   svg.replaceChildren(h('g', {}, nets), h('g', {}, parts.map((p) => partEl(p, live.get(p.id), ends, all, level.get(p.id)))), h('g', { class: 'joints' }, dots), h('g', { id: 'wire-drag' }));
+  toolsRedrawn();
   if (focus) svg.querySelector(`[data-id="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
   $('sheet-empty').hidden = parts.length > 0;
   $('sheet-empty-bring').hidden = !missing.length;
@@ -93,7 +98,7 @@ const label = (x, y, s, anchor = 'middle', cls = '') => h('text', { x, y, 'text-
 function partEl(p, d, ends, all, problem) {
   const [x0, y0, x1, y1] = d.bounds, sel = store.sheet.selected.has(p.id);
   const turned = h('g', { transform: `translate(${p.x} ${p.y}) rotate(${(p.rot ?? 0) * 90}) scale(${p.flip ? -1 : 1} 1)` }, d.draw.map(shape));
-  const el = h('g', { class: `part${sel ? ' sel' : ''}${problem ? ' ' + problem : ''}${p.type === 'board' ? ' mcu' : ''}${d.box ? ' boxed' : ''}`, 'data-id': p.id, tabindex: 0, role: 'group', 'aria-label': `${p.ref ?? ''} ${nameOf(p)}`.trim(), onfocus: () => { if (el.matches(':focus-visible') && !store.sheet.selected.has(p.id)) selectParts([p.id]); } });
+  const el = h('g', { class: `part${sel ? ' sel' : ''}${problem ? ' ' + problem : ''}${p.type === 'board' ? ' mcu' : ''}${d.box ? ' boxed' : ''}${p.type === 'junction' ? ' dot' : ''}${p.type === 'junction' && ends.get(`${p.id}|1`) === 2 ? ' corner' : ''}`, 'data-id': p.id, tabindex: 0, role: 'group', 'aria-label': `${p.ref ?? ''} ${nameOf(p)}`.trim(), onfocus: () => { if (el.matches(':focus-visible') && !store.sheet.selected.has(p.id)) selectParts([p.id]); } });
   const lines = Math.min(...d.pins.map((q) => q.x), x0), linee = Math.max(...d.pins.map((q) => q.x), x1);
   el.append(h('rect', { x: Math.min(lines, x0 - 4), y: y0 - 4, width: Math.max(linee, x1 + 4) - Math.min(lines, x0 - 4), height: y1 - y0 + 8, class: 'grab', rx: 4 }), turned);
   if (d.rail && d.rail !== 'GND') { const q = d.pins[0].d; el.append(q === 'd' ? label(p.x, p.y - 17, d.title) : q === 'u' ? label(p.x, p.y + 27, d.title) : label(p.x + (q === 'l' ? 17 : -17), p.y + 5, d.title, q === 'l' ? 'start' : 'end')); }
@@ -139,7 +144,8 @@ function drawProblems(list) {
 function down(e) {
   if (e.target.closest('.hud, .palette')) return;
   closePalette();
-  if (vp.press(e)) return;
+  if (vp.press(e)) return void stopWire();
+  if (toolDown(e)) return;
   const pin = e.target.closest('.pin'), part = e.target.closest('.part'), wire = e.target.closest('.net');
   if (e.button === 0) {
     if (pin) return startWire(e, [pin.dataset.part, pin.dataset.pin]);
@@ -194,18 +200,19 @@ function startWire(e, from) {
     openParts(m.clientX, m.clientY, from);
   });
 }
+export const pinNear = (m) => nearestPin(m, []);
 function nearestPin(m, from) {
   let best = null, bd = 16;
   for (const el of svg.querySelectorAll('.pin')) { if (el.dataset.part === from[0] && el.dataset.pin === from[1]) continue; const r = el.querySelector('.end').getBoundingClientRect(), k = Math.hypot(r.x + r.width / 2 - m.clientX, r.y + r.height / 2 - m.clientY); if (k < bd) { bd = k; best = el; } }
   return best;
 }
-const addWire = (from, to) => circuit().wires.push({ id: newId('v'), from, to });
+export const addWire = (from, to) => circuit().wires.push({ id: newId('v'), from, to });
 export function joinPins(from, to) {
   if (from.join() === to.join()) return;
   edit(() => addWire(from, to));
 }
 /** Put a junction in the middle of a wire, for a branch or a corner. */
-function splitWire(id, at) {
+export function splitWire(id, at) {
   const c = circuit(), w = c.wires.find((x) => x.id === id), j = createPart(store.project, 'junction', snap(at.x), snap(at.y));
   c.parts.push(j); c.wires = c.wires.filter((x) => x !== w);
   addWire(w.from, [j.id, '1']); addWire([j.id, '1'], w.to);
@@ -260,8 +267,8 @@ let clip = null;
 export const sheetActions = {
   remove() {
     const s = store.sheet;
-    if (s.wire) return edit(() => { const c = circuit(); c.wires = c.wires.filter((w) => w.id !== s.wire); });
-    if (s.selected.size) edit(() => { const c = circuit(); c.parts = c.parts.filter((p) => !s.selected.has(p.id)); });
+    if (s.wire) return edit((project) => eraseWires(project, wireRun(project, s.wire).wires));
+    if (s.selected.size) edit((project) => eraseParts(project, s.selected));
   },
   copy() {
     const ids = store.sheet.selected; if (!ids.size) return;

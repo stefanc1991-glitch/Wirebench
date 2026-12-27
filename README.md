@@ -21,6 +21,7 @@ The **Circuit** view shows how the real parts are connected. `src/core/parts.js`
 
 - Ground, 3.3 V and 5 V symbols are joined by name, and so are name tags.
 - `LINKS` says which part stands for which program node. `recipe()` holds the standard wiring drawn for each.
+- `src/ui/tools.js` is the floating toolbox: select, wire, eraser, ground, supplies and names. A corner in a wire is a junction with two wires, drawn without a dot.
 - The checks look for well-known mistakes (shorts, 5 V on a 3.3 V pin, an LED without a resistor). They don't simulate voltages or currents.
 
 ## The Windows app
@@ -29,7 +30,7 @@ The **Circuit** view shows how the real parts are connected. `src/core/parts.js`
 
 - `src/ui/disk.js` keeps each project in its own file in `projects/`. It saves shortly after each change. The browser version doesn't use it.
 - A file that was changed elsewhere is never overwritten: your version gets a new name. Deleted projects move to `projects/deleted/`.
-- The app stops a few seconds after its last window closes.
+- The app stops a few seconds after its last window closes. If something cuts it off earlier, such as a virus scanner, `Wirebench.exe` starts it again at the same address and the open window goes on. `app/log.txt` says what happened.
 - To update, replace `app` and `Wirebench.exe`. Projects stay where they are.
 
 | Path | What's there |
