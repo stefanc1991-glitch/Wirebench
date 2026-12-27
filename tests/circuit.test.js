@@ -46,6 +46,14 @@ test('ground symbols and equal name tags are one connection', () => {
   assert.equal(n.netOf('r', 'A'), n.netOf('c', 'B')); assert.equal(n.netOf('r', 'A'), n.netOf('b', 'GND')); assert.equal(n.netOf('b', 'GND'), n.netOf('b', 'GND#2'));
   assert.equal(n.netOf('r', 'B'), n.netOf('c', 'A')); assert.notEqual(n.netOf('r', 'A'), n.netOf('r', 'B'));
 });
+test('VCC is one supply, apart from the board until you connect it', () => {
+  const p = sheet([['v1', 'vcc'], ['v2', 'vcc'], ['b', 'board'], ['m', 'servo'], ['bt', 'battery']], [['v1.1', 'm.5V']]), n = nets(p);
+  assert.equal(n.netOf('v1', '1'), n.netOf('v2', '1')); assert.equal(n.netOf('m', '5V').name, 'VCC'); assert.notEqual(n.netOf('v1', '1'), n.netOf('b', '5V'));
+  assert.ok(says(p, /Nothing gives power to VCC/));
+  p.circuit.wires.push({ id: 'x', from: ['bt', '+'], to: ['v2', '1'] }); assert.ok(!says(p, /Nothing gives power/));
+  const q = sheet([['v', 'vcc'], ['s', 'v5'], ['m', 'servo']], [['v.1', 's.1'], ['v.1', 'm.5V']]); assert.ok(!says(q, /Nothing gives power|connected to each other/)); assert.equal(nets(q).netOf('m', '5V').name, '5V');
+  assert.ok(says(sheet([['v', 'vcc'], ['g', 'gnd']], [['v.1', 'g.1']]), /Short circuit: VCC/));
+});
 test('mistakes that break things are caught', () => {
   assert.ok(says(sheet([['v', 'v33'], ['g', 'gnd']], [['v.1', 'g.1']]), /Short circuit/));
   assert.ok(says(sheet([['v', 'v5'], ['b', 'board']], [['v.1', 'b.4']]), /3.3 V at most/));
@@ -70,7 +78,7 @@ test('parts drawn from the program are correct on every board', () => {
     assert.deepEqual(r.problems.filter((x) => !/level shifter/.test(x.msg)), [], where);
     assert.deepEqual(missing(p), [], where);
     assert.deepEqual(addFromProgram(p), [], where + ': a second time adds nothing');
-    const boxes = p.circuit.parts.filter((x) => !['gnd', 'v33', 'v5'].includes(x.type)).map((x) => describePart(p, x).bounds);
+    const boxes = p.circuit.parts.filter((x) => !['gnd', 'v33', 'v5', 'vcc'].includes(x.type)).map((x) => describePart(p, x).bounds);
     boxes.forEach((a, i) => boxes.slice(i + 1).forEach((b) => assert.ok(a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1], where + ': parts overlap')));
   }
 });

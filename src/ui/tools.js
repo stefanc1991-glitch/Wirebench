@@ -7,13 +7,14 @@ import { toast } from './toast.js';
 import { addWire, partById, pinNear, selectParts, snap, splitWire } from './sheet.js';
 
 const TOOLS = [
-  { id: 'select', title: 'Select', key: 'v' },
+  { id: 'select', title: 'Select', key: 's' },
   { id: 'wire', title: 'Wire', key: 'w', hint: 'Click a pin, then a pin or wire to connect it to. Click empty paper on the way for a corner. Esc stops.' },
   { id: 'erase', title: 'Eraser', key: 'e', hint: 'Click a part or a wire, or sweep over several. Ctrl+Z brings them back.' },
   { id: 'gnd', title: 'Ground', key: 'g', stamp: true, hint: 'Click a pin to connect it to ground.' },
   { id: 'v33', title: '3.3 V', key: '3', stamp: true, hint: 'Click a pin to connect it to 3.3 V.' },
   { id: 'v5', title: '5 V', key: '5', stamp: true, hint: 'Click a pin to connect it to 5 V.' },
-  { id: 'tag', title: 'Name', key: 't', stamp: true, hint: 'Click a pin and type a name. Pins with the same name are connected, without a wire between them.' },
+  { id: 'vcc', title: 'VCC', key: 'v', stamp: true, hint: 'Click a pin to connect it to VCC, a supply of your own.' },
+  { id: 'tag', title: 'Label', key: 'l', stamp: true, hint: 'Click a pin and type a name. Pins with the same label are connected, without a wire between them.' },
 ];
 let vp, surface, tool = 'select', aim = [];
 /** The wire being drawn: { start, corners }. start is { pin: [part, pin] } or { wire, x, y }. */
@@ -23,7 +24,7 @@ const local = (e) => vp.toLocal(e.clientX, e.clientY);
 
 export function initTools(viewport) {
   vp = viewport; surface = $('sheet');
-  $('toolbox').append(...TOOLS.map((t) => h('button', { type: 'button', id: 'tool-' + t.id, 'data-tool': t.id, 'aria-pressed': 'false', title: `${t.title} (${t.key.toUpperCase()})`, onclick: () => useTool(t.id) }, icon('tool-' + t.id), h('span', {}, t.title))));
+  $('toolbox').append(...TOOLS.map((t) => h('button', { type: 'button', id: 'tool-' + t.id, 'data-tool': t.id, 'aria-pressed': 'false', 'aria-keyshortcuts': t.key, title: `${t.title} (${t.key.toUpperCase()})`, onclick: () => useTool(t.id) }, icon('tool-' + t.id), h('span', {}, t.title), h('kbd', { 'aria-hidden': 'true' }, t.key.toUpperCase()))));
   $('toolbox-grip').addEventListener('pointerdown', moveBox);
   try { const at = JSON.parse(localStorage.getItem(PLACE)); if (at) putBox(at); } catch { /* it starts in its usual place */ }
   surface.addEventListener('pointermove', (e) => { pointer = e; hover(e); });
@@ -179,7 +180,7 @@ function sweep(e) {
   });
 }
 
-// ------------------------------------------------------------------ ground, supplies and names
+// ------------------------------------------------------------------ ground, supplies and labels
 function stamp(at) {
   if (at.part) return toast('Click one of the pins of this part.');
   let made;

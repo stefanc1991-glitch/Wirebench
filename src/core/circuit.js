@@ -92,7 +92,7 @@ export function eraseParts(project, ids) {
   eraseWires(project, new Set(c.wires.filter((w) => ids.has(w.from[0]) || ids.has(w.to[0])).flatMap((w) => [...wireRun(project, w.id).wires])));
   c.parts = c.parts.filter((p) => !ids.has(p.id));
 }
-/** Puts a supply symbol or name tag next to a pin, on the free side of it. */
+/** Puts a supply symbol or label next to a pin, on the free side of it. */
 export function wayOut(project, part, [id, pin]) {
   const others = circuitOf(project).parts, q = describePart(project, others.find((p) => p.id === id)).pins.find((x) => x.id === pin);
   const [dx, dy] = { l: [-1, 0], r: [1, 0], u: [0, -1], d: [0, 1], '': [0, 0] }[q.d], tag = part.type === 'tag', up = part.type === 'gnd' ? 1 : -1;
@@ -150,6 +150,7 @@ export function nets(project) {
   let n = 0;
   const list = [...groups.values()];
   for (const g of list) {
+    g.rails.sort((a, b) => (a === 'VCC') - (b === 'VCC')); // VCC tied to 5 V is called 5 V
     const gpio = g.pins.find((p) => p.pin.gpio);
     g.wired = g.pins.filter((p) => !p.info.plain).length > 1 || (g.rails.length > 0 && g.pins.some((p) => !p.info.plain && p.part.type !== 'board'));
     g.name = g.rails[0] ?? g.tags[0] ?? (gpio ? `Pin ${gpio.pin.name}` : null) ?? (g.wired ? `Wire ${++n}` : '');
@@ -157,7 +158,7 @@ export function nets(project) {
   return { list, info, netOf: (part, pin) => (up.has(`${part}|${pin}`) ? groups.get(find(`${part}|${pin}`)) : null) };
 }
 
-const SUPPLY = ['3V3', '5V'];
+const SUPPLY = ['3V3', '5V', 'VCC'];
 /** Board pins that can be reached from a net, going through resistors but never through a supply. */
 function boardPins(net, all) {
   const seen = new Set(), found = new Set(), todo = [net];
@@ -223,6 +224,8 @@ export function checkCircuit(project, flat = flatten(project)) {
     else if (rails.has('3V3') && rails.has('5V')) say('error', first.part, '3.3 V and 5 V are connected to each other.');
     const gpios = g.pins.filter((p) => p.pin.gpio);
     if (low && rails.has('5V') && gpios.length) say('error', gpios[0].part, `Pin ${gpios[0].pin.name} is connected to 5 V, but this board’s pins can take 3.3 V at most.`);
+    // Only things that use power hang on VCC, so nothing can be feeding it.
+    if (rails.size === 1 && rails.has('VCC') && g.pins.some((p) => p.pin.k === 'power') && g.pins.every((p) => p.info.plain || p.pin.k === 'power' || ['resistor', 'capacitor', 'elco', 'led'].includes(p.part.type))) say('warn', g.pins.find((p) => p.part.type === 'vcc').part, 'Nothing gives power to VCC yet. Connect one VCC symbol to a battery, to 5 V or to 3.3 V.');
     const drivers = g.pins.filter((p) => p.pin.k === 'out');
     if (drivers.length > 1) say('error', drivers[1].part, `Two outputs are connected to each other: ${called(drivers[0].part)} and ${called(drivers[1].part)}.`);
     if (low && gpios.length) for (const { part, pin } of g.pins) {

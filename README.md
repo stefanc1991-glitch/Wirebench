@@ -21,10 +21,10 @@ There are two ways to use it:
 
 The **Circuit** view shows how the real parts are connected. `src/core/parts.js` holds the parts, `src/core/circuit.js` works out what is connected, checks it and links it to the program, and `src/core/route.js` draws the wires. It is stored in the same project file, under `circuit`.
 
-- Ground, 3.3 V and 5 V symbols are joined by name, and so are name tags.
+- Ground, 3.3 V, 5 V and VCC symbols are joined by name, and so are labels. The first three also reach the board's own pins; VCC is a supply of your own.
 - Boards are modules like any other. One of them at most runs the program (type `board`); others are type `mcu`. `linkProgram()` swaps them, and the program's board setting goes along.
 - `LINKS` says which part stands for which program node. `recipe()` holds the standard wiring drawn for each.
-- `src/ui/tools.js` is the floating toolbox: select, wire, eraser, ground, supplies and names. A corner in a wire is a junction with two wires, drawn without a dot.
+- `src/ui/tools.js` is the floating toolbox: select, wire, eraser, ground, supplies and labels. A corner in a wire is a junction with two wires, drawn without a dot.
 - The checks look for well-known mistakes (shorts, 5 V on a 3.3 V pin, an LED without a resistor). They don't simulate voltages or currents.
 
 ## The Windows app

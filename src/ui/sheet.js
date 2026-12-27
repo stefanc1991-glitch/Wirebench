@@ -15,7 +15,7 @@ import { toast } from './toast.js';
 const GRID = 10;
 export const snap = (v) => Math.round(v / GRID) * GRID;
 const NET_COLORS = ['var(--n1)', 'var(--n2)', 'var(--n3)', 'var(--n4)', 'var(--n5)', 'var(--n6)'];
-const RAIL_COLORS = { GND: 'var(--ink)', '3V3': 'var(--v33)', '5V': 'var(--v5)' };
+const RAIL_COLORS = { GND: 'var(--ink)', '3V3': 'var(--v33)', '5V': 'var(--v5)', VCC: 'var(--vcc)' };
 let vp, surface, svg, dragWire = null, lights = [], tab = 'parts';
 
 const circuit = () => circuitOf(store.project);
@@ -357,7 +357,7 @@ export function renderSheetInspector() {
 function endsOf(g, skipPart, skipPin) {
   if (!g) return [];
   const real = g.pins.filter((p) => !p.info.plain && !(p.part.id === skipPart && p.pin.id === skipPin)).map((p) => (p.part.type === 'board' ? `Board ${p.pin.name}` : [p.part.ref, p.part.label, p.pin.name].filter(Boolean).join(' ')));
-  const rails = g.rails.map((r) => ({ GND: 'Ground', '3V3': '3.3 V', '5V': '5 V' })[r]);
+  const rails = g.rails.map((r) => ({ GND: 'Ground', '3V3': '3.3 V', '5V': '5 V' })[r] ?? r);
   return [...rails, ...new Set(g.rails.length ? real.filter((x) => !/^Board (GND|3V3|5V)$/.test(x)) : real)];
 }
 
@@ -370,7 +370,7 @@ export function renderLists() {
   const list = store.sheet.result.nets.list.filter((g) => g.wired);
   pane.replaceChildren(...(list.length ? [h('ul', { class: 'nets' }, list.map((g) => {
     const w = circuit().wires.find((x) => store.sheet.result.nets.netOf(...x.from) === g);
-    return h('li', {}, h('button', { type: 'button', class: 'name', onclick: () => w && selectParts([], w.id) }, h('b', {}, ({ GND: 'Ground', '3V3': '3.3 V', '5V': '5 V' })[g.name] ?? g.name), h('small', {}, endsOf(g).filter((x) => !['Ground', '3.3 V', '5 V'].includes(x)).join(', '))));
+    return h('li', {}, h('button', { type: 'button', class: 'name', onclick: () => w && selectParts([], w.id) }, h('b', {}, ({ GND: 'Ground', '3V3': '3.3 V', '5V': '5 V' })[g.name] ?? g.name), h('small', {}, endsOf(g).filter((x) => !['Ground', '3.3 V', '5 V', 'VCC'].includes(x)).join(', '))));
   }))] : [hint('Connect pins and you can read here what goes where, wire by wire.')]));
 }
 export const partsText = () => partsList(store.project).map((r) => `${r.ids.length} x ${[r.title, r.value].filter(Boolean).join(', ')} (${r.refs.join(', ')})`).join('\n');

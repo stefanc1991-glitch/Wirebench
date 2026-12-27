@@ -284,12 +284,18 @@ test('toolbox: ground, supply and name tags land beside the pin and are connecte
   await page.keyboard.press('g'); await press(await pin('board', '2')); assert.equal(await net('2'), 'GND');
   await page.keyboard.press('3'); await press(await pin('board', '8')); assert.equal(await net('8'), '3V3');
   await page.keyboard.press('5'); await press(await pin('board', '16')); assert.equal(await net('16'), '5V');
-  await useTool('Name'); for (const n of ['11', '41']) { await press(await pin('board', n)); await page.keyboard.type('DATA'); }
+  await page.keyboard.press('v'); await press(await pin('board', '39')); assert.equal(await net('39'), 'VCC');
+  await page.keyboard.press('l'); for (const n of ['11', '41']) { await press(await pin('board', n)); await page.keyboard.type('DATA'); }
   await page.keyboard.press('Enter'); await page.waitForTimeout(80);
   assert.equal(await net('11'), 'DATA'); assert.equal(await net('41'), 'DATA');
   const over = await page.evaluate(() => { const b = [...document.querySelectorAll('.part .grab')].map((e) => e.getBoundingClientRect()); return b.some((p, i) => b.some((q, j) => j > i && p.left + 5 < q.right - 5 && p.right - 5 > q.left + 5 && p.top + 5 < q.bottom - 5 && p.bottom - 5 > q.top + 5)); });
   assert.equal(over, false);
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+});
+test('toolbox: every tool has the key that is shown on it', async () => {
+  await fresh(); await openCircuit();
+  assert.deepEqual(await page.$$eval('#toolbox button', (b) => b.map((x) => [x.querySelector('span').textContent, x.querySelector('kbd').textContent])), [['Select', 'S'], ['Wire', 'W'], ['Eraser', 'E'], ['Ground', 'G'], ['3.3 V', '3'], ['5 V', '5'], ['VCC', 'V'], ['Label', 'L']]);
+  for (const [key, id] of Object.entries({ w: 'wire', e: 'erase', g: 'gnd', 3: 'v33', 5: 'v5', v: 'vcc', l: 'tag', s: 'select' })) { await page.keyboard.press(key); assert.equal(await page.getAttribute('#tool-' + id, 'aria-pressed'), 'true', key); assert.equal(await page.locator('#toolbox [aria-pressed=true]').count(), 1); }
 });
 test('toolbox: can be moved, stays in sight, and keys in a field are just letters', async () => {
   await fresh(); await openCircuit(); await libDrop('Resistor', 600, 300);
